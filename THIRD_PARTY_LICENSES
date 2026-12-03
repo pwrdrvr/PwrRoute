@@ -415,7 +415,7 @@ Apache License 2.0 (187)
 - errno@0.3.14 | https://github.com/lambda-fairy/rust-errno
 - flate2@1.1.10 | https://github.com/rust-lang/flate2-rs
 - fnv@1.0.7 | https://github.com/servo/rust-fnv
-- form_urlencoded@1.2.2 | https://github.com/servo/rust-url
+- form_urlencoded@1.2.3 | https://github.com/servo/rust-url
 - glob@0.3.4 | https://github.com/rust-lang/glob
 - hashbrown@0.17.1 | https://github.com/rust-lang/hashbrown
 - heck@0.5.0 | https://github.com/withoutboats/heck
@@ -445,7 +445,7 @@ Apache License 2.0 (187)
 - unic-langid@0.9.6 | https://github.com/zbraniecki/unic-locale
 - unicode-bidi@0.3.18 | https://github.com/servo/unicode-bidi
 - unicode-segmentation@1.13.3 | https://github.com/unicode-rs/unicode-segmentation
-- url@2.5.8 | https://github.com/servo/rust-url
+- url@2.5.9 | https://github.com/servo/rust-url
 - uuid@1.28.0 | https://github.com/uuid-rs/uuid
 - wait-timeout@0.2.1 | https://github.com/alexcrichton/wait-timeout
 - waitpid-any@0.3.0 | https://github.com/oxalica/waitpid-any
@@ -5425,7 +5425,7 @@ Applies to:
 - errno@0.3.14
 - flate2@1.1.10
 - fnv@1.0.7
-- form_urlencoded@1.2.2
+- form_urlencoded@1.2.3
 - glob@0.3.4
 - hashbrown@0.17.1
 - heck@0.5.0
@@ -5455,7 +5455,7 @@ Applies to:
 - unic-langid@0.9.6
 - unicode-bidi@0.3.18
 - unicode-segmentation@1.13.3
-- url@2.5.8
+- url@2.5.9
 - uuid@1.28.0
 - wait-timeout@0.2.1
 
@@ -9619,7 +9619,7 @@ Apache License 2.0 (459)
 - event-listener@5.4.2 | https://github.com/smol-rs/event-listener
 - fastrand@2.5.0 | https://github.com/smol-rs/fastrand
 - flate2@1.1.10 | https://github.com/rust-lang/flate2-rs
-- form_urlencoded@1.2.2 | https://github.com/servo/rust-url
+- form_urlencoded@1.2.3 | https://github.com/servo/rust-url
 - futf@0.1.5 | https://github.com/servo/futf
 - futures-lite@2.6.1 | https://github.com/smol-rs/futures-lite
 - gethostname@1.1.0 | https://codeberg.org/swsnr/gethostname.rs.git
@@ -9719,7 +9719,7 @@ Apache License 2.0 (459)
 - unicode-segmentation@1.13.3 | https://github.com/unicode-rs/unicode-segmentation
 - unicode-vo@0.1.0 | https://github.com/RazrFalcon/unicode-vo
 - unicode-width@0.2.2 | https://github.com/unicode-rs/unicode-width
-- url@2.5.8 | https://github.com/servo/rust-url
+- url@2.5.9 | https://github.com/servo/rust-url
 - uuid@1.28.0 | https://github.com/uuid-rs/uuid
 - wait-timeout@0.2.1 | https://github.com/alexcrichton/wait-timeout
 - waker-fn@1.2.0 | https://github.com/smol-rs/waker-fn
@@ -16143,7 +16143,7 @@ Applies to:
 - event-listener@5.4.2
 - fastrand@2.5.0
 - flate2@1.1.10
-- form_urlencoded@1.2.2
+- form_urlencoded@1.2.3
 - futf@0.1.5
 - futures-lite@2.6.1
 - gethostname@1.1.0
@@ -16243,7 +16243,7 @@ Applies to:
 - unicode-segmentation@1.13.3
 - unicode-vo@0.1.0
 - unicode-width@0.2.2
-- url@2.5.8
+- url@2.5.9
 - uuid@1.28.0
 - wait-timeout@0.2.1
 - waker-fn@1.2.0
