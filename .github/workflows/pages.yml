@@ -1,0 +1,83 @@
+# The marketing site in site/, built with Jekyll and served by GitHub
+# Pages at https://pwrdrvr.com/PwrRoute/ (the organization site,
+# pwrdrvr.github.io, carries the pwrdrvr.com domain). site/AGENTS.md says
+# what the site may claim and how its screenshots are made.
+#
+# One-time setup: Settings → Pages → Source: GitHub Actions.
+#
+# Pull requests build the site, so a broken Liquid tag fails the check;
+# only main deploys.
+
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('site-pr-{0}', github.ref) || 'site-deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The same github-pages gem stack Pages' own builder uses; the
+      # site's _config.yml sets url and baseurl itself.
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./site
+          destination: ./_site
+      - name: Check every page and asset link resolves
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path("_site")
+          base = "/PwrRoute"
+          bad = []
+          for page in root.rglob("*.html"):
+              for ref in re.findall(r'(?:href|src)="([^"#?]+)', page.read_text()):
+                  if not ref.startswith(base + "/") and ref != base:
+                      continue
+                  path = root / ref[len(base):].lstrip("/")
+                  if path.is_dir():
+                      path = path / "index.html"
+                  if not path.exists():
+                      bad.append(f"{page.relative_to(root)} → {ref}")
+          print("\n".join(bad) or "all internal links resolve")
+          sys.exit(1 if bad else 0)
+          PY
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./_site
+
+  deploy:
+    name: Deploy site
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,43 @@
+---
+layout: compare
+compare: true
+rival: browsertamer
+permalink: /compare/browser-tamer/
+redirect_from:
+  - /vs/browser-tamer/
+full_title: "PwrRoute vs Browser Tamer: a Browser Tamer alternative for Windows, macOS and Linux"
+description: "PwrRoute vs Browser Tamer compared: rules vs picker, scripting, URL cleaning, profiles, history, signing, and macOS support. Both free and open source."
+heading: "PwrRoute vs Browser Tamer"
+lede: "Browser Tamer is a free, Apache-licensed Windows router and picker with a powerful URL pipeline: Safe Links unwrapping, regex, ClearURLs tracker removal and Lua scripts. It has also shipped a Linux .deb. PwrRoute is free and MIT, rules-first, signed, self-updating on Windows, and runs on macOS too."
+faq:
+  - q: "Is PwrRoute a Browser Tamer alternative?"
+    a: "Yes, if you want the same rules on Windows, macOS and Linux, signed builds that update themselves, a trace for each link and rules that test themselves. Browser Tamer is ahead on URL cleaning (ClearURLs, Safe Links) and Lua scripting."
+  - q: "Can I script rules in PwrRoute like Browser Tamer's Lua?"
+    a: "Yes, in JavaScript or TypeScript: PwrRoute runs Finicky v4 configs, with function matchers and URL rewriters, alongside its visual rules."
+---
+<section class="section" id="matrix" aria-labelledby="matrix-title" style="padding-top:64px">
+  <h2 class="section__title" id="matrix-title">PwrRoute and Browser Tamer, side by side</h2>
+  {% include compare-table.html cols="pwrroute,browsertamer" caption="PwrRoute compared with Browser Tamer" label="Comparison table: PwrRoute and Browser Tamer" %}
+  <p class="matrix-note">Browser Tamer facts from <a href="https://www.aloneguid.uk/projects/bt/">its docs</a> and <a href="https://codeberg.org/aloneguid/bt">source</a> (6.3.3, November 2026).</p>
+</section>
+
+<section class="section section--rule" aria-labelledby="ahead-title">
+  <h2 class="section__title" id="ahead-title">Where PwrRoute is ahead</h2>
+  <ul class="grid">
+    <li class="card card--us"><h3>macOS too</h3><p>The same rules on a Mac, where Chrome and Edge profile links open in a median 6.6 ms, synced between machines.</p></li>
+    <li class="card"><h3>Signed, updates itself</h3><p>Signed Windows installers and in-app updates. Browser Tamer's binaries are unsigned.</p></li>
+    <li class="card"><h3>Activity and a trace</h3><p>Every recent link with the steps that decided it, and a rule one click away.</p></li>
+    <li class="card"><h3>Rules that test themselves</h3><p>Saved example links checked on every change and by the CLI.</p></li>
+    <li class="card"><h3>Finicky configs</h3><p>JavaScript and TypeScript for anything a visual rule can't say.</p></li>
+    <li class="card"><h3>Agents</h3><p>An MCP server with approval and roles.</p></li>
+  </ul>
+</section>
+
+<section class="section section--rule" aria-labelledby="them-title">
+  <h2 class="section__title" id="them-title">Where Browser Tamer is ahead</h2>
+  <ul class="grid">
+    <li class="card"><h3>URL cleaning</h3><p>ClearURLs tracker removal on by default, Safe Links unwrapping, and a pipeline debugger.</p></li>
+    <li class="card"><h3>Lua and window titles</h3><p>Lua rules and scripts, and matching on the sending window's title and process.</p></li>
+    <li class="card"><h3>A picker</h3><p>For links no rule claims, or when rules conflict.</p></li>
+  </ul>
+</section>

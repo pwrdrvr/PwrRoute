@@ -1,0 +1,266 @@
+# Every fact the /compare/ pages state about another product, with the
+# date it was checked. Cell values are HTML. Rules for what these pages
+# may claim are in site/AGENTS.md → "Comparison claims".
+checked: 2026-12-03
+pwrroute_version: "0.19.0"
+pwrroute_latest: "0.15.0"
+
+# Dispatch timings from one Mac's diagnostic log (main.log's per-link
+# `total=` field: link received → browser acknowledged), all Microsoft
+# Edge profile links, 2026-11-11 to 2026-12-03. Re-measure with the
+# recipe in site/AGENTS.md before changing a number on the site.
+speed:
+  links: "1,469"
+  median_ms: "6.6"
+  p99_ms: "67"
+  under_100: "99.7%"
+  worst_ms: "252"
+  window: "11 November to 3 December 2026"
+
+rivals:
+  - key: finicky
+    name: Finicky
+    path: /compare/finicky/
+    url: https://github.com/johnste/finicky
+    os: macOS
+    blurb: "The open-source macOS router PwrRoute grew out of. JavaScript config, free and MIT. macOS only, and every Chrome or Edge profile link starts a second browser process."
+  - key: velja
+    name: Velja
+    path: /compare/velja/
+    url: https://sindresorhus.com/velja
+    os: macOS
+    blurb: "A polished $10 Mac App Store picker and router by Sindre Sorhus, with JavaScript URL transforms and Shortcuts. macOS only, closed source."
+  - key: choosy
+    name: Choosy
+    path: /compare/choosy/
+    url: https://choosy.app
+    os: macOS
+    blurb: "The long-running $10 Mac browser prompt with deep rule conditions and browser extensions. macOS only, closed source."
+  - key: openin
+    name: OpenIn
+    path: /compare/openin/
+    url: https://loshadki.app/openin4/
+    os: macOS
+    blurb: "A $11.99 Mac link and file router that handles mailto, file types and app links too, with JavaScript rule scripts. macOS only, closed source."
+  - key: browserpicker
+    name: BrowserPicker
+    path: /compare/browserpicker/
+    url: https://github.com/mortenn/BrowserPicker
+    os: Windows
+    blurb: "A free, MIT-licensed Windows picker with rules, Safe Links unwrapping and profile detection. Windows only."
+  - key: browsertamer
+    name: Browser Tamer
+    path: /compare/browser-tamer/
+    url: https://www.aloneguid.uk/projects/bt/
+    os: Windows, Linux
+    blurb: "A free Windows (and Linux .deb) picker with Lua scripting and ClearURLs tracker stripping. No macOS build."
+  - key: linkquisition
+    name: Linkquisition
+    path: /compare/linkquisition/
+    url: https://github.com/Strobotti/linkquisition
+    os: Linux, macOS, Windows
+    blurb: "A small MIT-licensed picker for Linux, macOS and Windows with plugins and a test-url CLI. Its plugins don't run on Windows."
+  - key: browserosaurus
+    name: Browserosaurus
+    path: /compare/browserosaurus/
+    url: https://github.com/will-stone/browserosaurus
+    os: macOS
+    blurb: "The free macOS picker, retired by its author in August 2025. Here is what to move to."
+
+# Table rows, in order. `group` rows span the table. Keep each cell to
+# what the page's prose also says, and to what the sources show.
+matrix:
+  - group: Getting it
+  - label: Platforms
+    pwrroute: "<strong>macOS, Windows and Linux</strong>"
+    finicky: "macOS 12+"
+    velja: "macOS (current version needs macOS 26)"
+    choosy: "macOS 15.6+"
+    openin: "macOS 15.1+"
+    browserpicker: "Windows"
+    browsertamer: "Windows; Linux .deb up to 6.3.2"
+    linkquisition: "Linux, macOS (not notarized), Windows (unsigned)"
+  - label: Price
+    pwrroute: "<strong>Free</strong>"
+    finicky: "Free"
+    velja: "$10 one-time, Mac App Store"
+    choosy: "$10 licence, 45-day trial"
+    openin: "$11.99, Mac App Store or Setapp"
+    browserpicker: "Free"
+    browsertamer: "Free"
+    linkquisition: "Free"
+  - label: Source
+    pwrroute: "<strong>Open, MIT</strong>"
+    finicky: "Open, MIT"
+    velja: "Closed"
+    choosy: "Closed"
+    openin: "Closed"
+    browserpicker: "Open, MIT"
+    browsertamer: "Open, Apache-2.0"
+    linkquisition: "Open, MIT"
+  - label: Updates itself
+    pwrroute: "Yes on macOS and Windows; signed and notarized"
+    finicky: "Checks GitHub for new versions"
+    velja: "Through the App Store"
+    choosy: "Not documented"
+    openin: "Through the App Store or Setapp"
+    browserpicker: "Through winget"
+    browsertamer: "Through Chocolatey"
+    linkquisition: "Not documented"
+  - group: Routing
+  - label: Automatic rules
+    pwrroute: "<strong>Visual rules and a Finicky JS/TS config, together</strong>; you choose which goes first"
+    finicky: "JS/TS config; visual editor only in the 4.4 alpha"
+    velja: "Yes, in Settings"
+    choosy: "Yes, with many conditions"
+    openin: "Yes, plus JavaScript rule scripts"
+    browserpicker: "Yes: hostname, prefix, regex, contains"
+    browsertamer: "Yes: substring, regex, Lua"
+    linkquisition: "Yes: domain, site, regex"
+  - label: A browser picker on each click
+    pwrroute: "No: rules decide. The tray sends or holds the next links instead."
+    finicky: "No"
+    velja: "Yes"
+    choosy: "Yes"
+    openin: "Yes"
+    browserpicker: "Yes"
+    browsertamer: "Yes"
+    linkquisition: "Yes"
+  - label: Match the app a link came from
+    pwrroute: "Yes on macOS"
+    finicky: "Yes"
+    velja: "Yes"
+    choosy: "Yes"
+    openin: "Yes"
+    browserpicker: "Yes"
+    browsertamer: "Yes, and its window title"
+    linkquisition: "No"
+  - label: Runs your Finicky config
+    pwrroute: "<strong>Yes, unchanged</strong>, from Finicky's own locations, and imports it into visual rules"
+    finicky: "Yes"
+    velja: "No"
+    choosy: "No"
+    openin: "No"
+    browserpicker: "No"
+    browsertamer: "No"
+    linkquisition: "No"
+  - label: URL rewrites
+    pwrroute: "Host, scheme, path, whole URL, drop parameters like <code>utm_*</code>"
+    finicky: "Yes, in the config"
+    velja: "JavaScript transforms; removes 200+ tracking parameters"
+    choosy: "Not documented"
+    openin: "Regex and JavaScript; strips common tracking parameters"
+    browserpicker: "Unwraps Safe Links and Facebook redirects"
+    browsertamer: "Safe Links unwrap, regex, Lua, ClearURLs"
+    linkquisition: "Plugins (not on Windows)"
+  - label: Expands short links first
+    pwrroute: "Yes: 18 services, on by default"
+    finicky: "Yes"
+    velja: "Yes"
+    choosy: "Shown in the prompt"
+    openin: "Listed; method not documented"
+    browserpicker: "Yes"
+    browsertamer: "Yes"
+    linkquisition: "Plugin (not on Windows)"
+  - group: Browsers
+  - label: Chrome and Edge profiles
+    pwrroute: "Yes"
+    finicky: "Yes"
+    velja: "Yes"
+    choosy: "Chrome, Edge, Brave, Vivaldi"
+    openin: "Yes"
+    browserpicker: "Yes, detected"
+    browsertamer: "Yes, detected"
+    linkquisition: "Yes, detected"
+  - label: Firefox profiles
+    pwrroute: "Yes"
+    finicky: "Only in the 4.4 alpha"
+    velja: "New-style profiles"
+    choosy: "Not documented"
+    openin: "Yes"
+    browserpicker: "Yes, and containers"
+    browsertamer: "Yes, and containers"
+    linkquisition: "Yes"
+  - label: Private window per rule
+    pwrroute: "Yes: Chromium browsers, Edge, Firefox family"
+    finicky: "Not built in; custom arguments"
+    velja: "Yes"
+    choosy: "Chrome, Edge, Brave, Vivaldi"
+    openin: "Yes"
+    browserpicker: "Yes"
+    browsertamer: "Yes"
+    linkquisition: "From the picker"
+  - label: Opening a Chrome or Edge profile on macOS
+    pwrroute: "<strong>Handed to the running browser: median 6.6 ms</strong>, 99.7% under 100 ms"
+    finicky: "<code>open -n</code> starts a second browser process for every profile link"
+    velja: "Not documented"
+    choosy: "Not documented"
+    openin: "Not documented"
+    browserpicker: "—"
+    browsertamer: "—"
+    linkquisition: "Not documented"
+  - group: Seeing what happened
+  - label: Test a link before it matters
+    pwrroute: "Test a link: every rewrite and rule, step by step"
+    finicky: "Only in the 4.3+ alphas"
+    velja: "A log window, while it's open"
+    choosy: "Not documented"
+    openin: "Not documented"
+    browserpicker: "A test panel"
+    browsertamer: "A pipeline debugger"
+    linkquisition: "<code>test-url</code> on the command line"
+  - label: History of routed links
+    pwrroute: "Activity, with each link's trace; in memory unless you turn on the journal"
+    finicky: "Optional log file"
+    velja: "Optional link history"
+    choosy: "Not documented"
+    openin: "Searchable history"
+    browserpicker: "Optional log, hosts only"
+    browsertamer: "Optional CSV of clicks"
+    linkquisition: "Not documented"
+  - label: Example links checked on every change
+    pwrroute: "<strong>Yes</strong>: in the app, from the CLI, and before an agent's edit"
+    finicky: "No"
+    velja: "A sample URL per rule"
+    choosy: "Not documented"
+    openin: "Not documented"
+    browserpicker: "Not documented"
+    browsertamer: "Not documented"
+    linkquisition: "Not documented"
+  - group: Control
+  - label: Send or hold the next links
+    pwrroute: "Send or Hold the next N links, for a time, or until off"
+    finicky: "No"
+    velja: "An alternative browser on a modifier key"
+    choosy: "Modifier keys"
+    openin: "Modifier keys"
+    browserpicker: "Via the picker"
+    browsertamer: "Via the picker"
+    linkquisition: "Via the picker"
+  - label: Sync rules between computers
+    pwrroute: "iCloud Drive, Dropbox, Google Drive or any folder, with conflict detection"
+    finicky: "Not built in"
+    velja: "Manual export and import"
+    choosy: "Not documented"
+    openin: "Not documented"
+    browserpicker: "Manual export and import"
+    browsertamer: "Not documented"
+    linkquisition: "Not documented"
+  - label: AI agents and automation
+    pwrroute: "<strong>MCP server</strong> with approval and roles; <code>pwrroute</code> CLI"
+    finicky: "Not documented"
+    velja: "Shortcuts, URL scheme"
+    choosy: "Shortcuts, URL scheme"
+    openin: "Shortcuts, URL scheme"
+    browserpicker: "Not documented"
+    browsertamer: "CLI"
+    linkquisition: "CLI"
+  - label: Browser extension
+    pwrroute: "Not yet"
+    finicky: "Chrome, Firefox"
+    velja: "Safari, Chrome, Firefox"
+    choosy: "Safari, Chrome, Firefox, Opera"
+    openin: "Safari, Chrome, Firefox"
+    browserpicker: "Not documented"
+    browsertamer: "Removed"
+    linkquisition: "Not documented"

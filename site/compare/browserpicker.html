@@ -1,0 +1,43 @@
+---
+layout: compare
+compare: true
+rival: browserpicker
+permalink: /compare/browserpicker/
+redirect_from:
+  - /vs/browserpicker/
+full_title: "PwrRoute vs BrowserPicker: a cross-platform BrowserPicker alternative"
+description: "PwrRoute vs BrowserPicker compared on Windows: rules vs picker, profile detection, Safe Links, history, testing, sync, and macOS and Linux support. Both free and MIT-licensed."
+heading: "PwrRoute vs BrowserPicker"
+lede: "BrowserPicker is a free, MIT-licensed Windows picker with real rules: hostname, prefix, regex and source-app matching, automatic Chromium and Firefox profile detection, and Outlook Safe Links unwrapping. PwrRoute is also free and MIT, decides by rules without a picker, and runs the same rules on macOS and Linux."
+faq:
+  - q: "Is PwrRoute a good BrowserPicker alternative on Windows?"
+    a: "If you want links routed by rules without a prompt, a trace of each decision, Activity, rules that test themselves, and the same rules on a Mac or Linux machine, yes. If you want a picker on each click, Safe Links unwrapping or regex rules in a GUI, BrowserPicker is ahead."
+  - q: "Does PwrRoute match the app a link came from on Windows?"
+    a: "Not yet. PwrRoute's Sent from matching works on macOS. On Windows, BrowserPicker can match the foreground app."
+---
+<section class="section" id="matrix" aria-labelledby="matrix-title" style="padding-top:64px">
+  <h2 class="section__title" id="matrix-title">PwrRoute and BrowserPicker, side by side</h2>
+  {% include compare-table.html cols="pwrroute,browserpicker" caption="PwrRoute compared with BrowserPicker" label="Comparison table: PwrRoute and BrowserPicker" %}
+  <p class="matrix-note">BrowserPicker facts from <a href="https://github.com/mortenn/BrowserPicker">its README and releases</a> (v3.2.6, November 2026).</p>
+</section>
+
+<section class="section section--rule" aria-labelledby="ahead-title">
+  <h2 class="section__title" id="ahead-title">Where PwrRoute is ahead</h2>
+  <ul class="grid">
+    <li class="card card--us"><h3>macOS and Linux too</h3><p>One set of rules on every machine, synced through iCloud Drive, Dropbox, Google Drive or a folder you choose.</p></li>
+    <li class="card"><h3>Activity with a trace</h3><p>Recent links with the steps that decided each, and a rule one click away. BrowserPicker's optional log keeps hosts for diagnosis.</p></li>
+    <li class="card"><h3>Rules that test themselves</h3><p>Example links saved with your rules, checked on every change and by <code>pwrroute rules test</code>.</p></li>
+    <li class="card"><h3>Rewrites and Finicky configs</h3><p>Rewrite hosts, schemes and paths, drop tracking parameters, or script anything in a Finicky JS/TS config.</p></li>
+    <li class="card"><h3>Send and Hold</h3><p>Send the next links to one browser, or hold them, for a count, a time, or until off.</p></li>
+    <li class="card"><h3>Agents</h3><p>An MCP server so AI agents can resolve, open and test links and propose rules.</p></li>
+  </ul>
+</section>
+
+<section class="section section--rule" aria-labelledby="them-title">
+  <h2 class="section__title" id="them-title">Where BrowserPicker is ahead</h2>
+  <ul class="grid">
+    <li class="card"><h3>A picker</h3><p>With URL editing, favicons and a connection check, and rules that can show the picker instead of opening.</p></li>
+    <li class="card"><h3>Safe Links unwrapping</h3><p>Outlook and Teams Safe Links and Facebook redirects are unwrapped locally before rules match.</p></li>
+    <li class="card"><h3>Source app and regex on Windows</h3><p>Rules can match the foreground app and .NET regular expressions in its GUI.</p></li>
+  </ul>
+</section>

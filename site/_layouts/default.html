@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {%- if page.full_title %}
+  <title>{{ page.full_title }}</title>
+  {%- elsif page.title %}
+  <title>{{ page.title }} · PwrRoute</title>
+  {%- else %}
+  <title>PwrRoute: {{ site.tagline }} Default browser router for macOS, Windows and Linux</title>
+  {%- endif %}
+  {%- assign desc = page.description | default: site.description | strip_newlines | strip %}
+  <meta name="description" content="{{ desc | escape }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <meta name="theme-color" content="#050505">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="icon" href="{{ '/assets/favicon-32.png' | relative_url }}" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{{ '/assets/apple-touch-icon.png' | relative_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="PwrRoute">
+  <meta property="og:title" content="{{ page.full_title | default: page.title | default: 'PwrRoute: every link to the right browser' | escape }}">
+  <meta property="og:description" content="{{ desc | escape }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta property="og:image" content="{{ '/assets/social/og-card.png' | absolute_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="PwrRoute's window routing links to browser profiles, with the tray sending the next three links to Microsoft Edge · Work.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "{{ '/' | absolute_url }}#software",
+    "name": "PwrRoute",
+    "url": "{{ '/' | absolute_url }}",
+    "description": {{ site.description | strip_newlines | strip | jsonify }},
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "macOS 11+, Windows 10/11, Linux",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "downloadUrl": "{{ site.releases_url }}/latest",
+    "sameAs": ["{{ site.repo_url }}"],
+    "publisher": { "@type": "Organization", "name": "PwrDrvr LLC", "url": "https://pwrdrvr.com/" }
+  }
+  </script>
+  {%- if page.compare %}
+  {% include compare-jsonld.html %}
+  {%- endif %}
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap top__inner">
+      <a class="brand" href="{{ '/' | relative_url }}" aria-label="PwrRoute home">
+        <svg class="brand__mark" viewBox="188 188 648 648" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="56" stroke-linecap="round"><g opacity="0.55"><path d="M384 512C512 512 512 724 640 724"/><circle cx="724" cy="724" r="84"/></g><path d="M384 512C512 512 512 300 640 300"/><circle cx="300" cy="512" r="84"/><circle cx="724" cy="300" r="84"/></g></svg>
+        <span class="brand__word">Pwr<span>Route</span></span>
+      </a>
+      <nav class="top__nav" aria-label="Site">
+        <a href="{{ '/#features' | relative_url }}">Features</a>
+        <a href="{{ '/#speed' | relative_url }}">Speed</a>
+        <a href="{{ '/compare/' | relative_url }}"{% if page.url contains '/compare/' %} aria-current="page"{% endif %}>Compare</a>
+        <a href="{{ site.repo_url }}">GitHub</a>
+        <a class="cta cta--small" href="{{ '/#install' | relative_url }}">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    {{ content }}
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <div>
+        <p class="foot__brand">Pwr<span>Route</span></p>
+        <p>Free and MIT-licensed. By <a href="https://pwrdrvr.com/">PwrDrvr LLC</a>, makers of PwrAgent, PwrGit and PwrSnap.</p>
+        <p class="foot__fine">PwrRoute is an independent project, not affiliated with or endorsed by Finicky or any other product named on this site. Product names are their owners' trademarks, used here to compare.</p>
+      </div>
+      <nav aria-label="More">
+        <ul>
+          <li><a href="{{ site.repo_url }}">Source on GitHub</a></li>
+          <li><a href="{{ site.releases_url }}">Releases and checksums</a></li>
+          <li><a href="{{ site.repo_url }}/issues">Report a problem</a></li>
+          <li><a href="{{ '/compare/' | relative_url }}">Compare link routers</a></li>
+          <li><a href="{{ '/compare/finicky/' | relative_url }}">PwrRoute vs Finicky</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

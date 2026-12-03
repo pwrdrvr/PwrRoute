@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Regenerates the website's and README's screenshots (site/assets/screenshots)
+# and the social card (site/assets/social/og-card.png) from the `screens`
+# example's fixture data: contrived, never this machine's links.
+#
+#   bash scripts/site/screenshots.sh
+#
+# macOS only (the headless renderer is Metal). Needs ImageMagick (`magick`),
+# libwebp (`cwebp`) and Google Chrome. `--app-icons` draws the browsers' own
+# icons from what this Mac has installed, so install Chrome, Edge, Firefox,
+# Safari and Slack first or those rows keep their letter badges.
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+out="$repo/site/assets/screenshots"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+for tool in magick cwebp; do
+  command -v "$tool" >/dev/null || { echo "needs $tool (brew install imagemagick webp)" >&2; exit 1; }
+done
+[[ -x "$chrome" ]] || { echo "needs Google Chrome in /Applications" >&2; exit 1; }
+
+cd "$repo"
+cargo build -p pwrroute-app --example screens
+screens="${CARGO_TARGET_DIR:-$repo/target}/debug/examples/screens"
+"$screens" "$work/dark" --app-icons --marketing >/dev/null
+"$screens" "$work/light" --app-icons --marketing --light >/dev/null
+
+webp() { cwebp -quiet -q 82 -m 6 "$1" -o "$2"; }
+
+# Whole screens: the example's name, then the site's.
+while read -r shot name; do
+  webp "$work/dark/$shot.png" "$out/$name.webp"
+done <<'EOF'
+app-0-overview-routing overview
+app-1a rules
+app-2b-add-rule add-rule
+app-2a test-link
+app-2b activity
+importer-review finicky-import
+tray-1a tray
+tray-send-next tray-send-next
+tray-hold-next tray-hold-next
+tray-quick-rule tray-quick-rule
+EOF
+webp "$work/light/app-0-overview-routing.png" "$out/overview-light.webp"
+
+# Settings panes are tall: keep the top, where each pane says what it is.
+while read -r shot name height; do
+  magick "$work/dark/$shot.png" -crop "2116x$height+0+0" +repage "$work/$name.png"
+  webp "$work/$name.png" "$out/$name.webp"
+done <<'EOF'
+settings-1a local-agents 1560
+settings-privacy privacy 1240
+settings-sync sync 1500
+EOF
+
+# The hero: the Overview with the tray's Send panel over its corner.
+round() { # in out width height radius
+  magick "$1" \( +clone -alpha extract -fill black -colorize 100 -fill white \
+    -draw "roundrectangle 0,0 $(($3 - 1)),$(($4 - 1)) $5,$5" \) \
+    -alpha off -compose CopyOpacity -composite "$2"
+}
+shadow() { magick "$1" \( +clone -background black -shadow "$3" \) +swap -background none -layers merge +repage "$2"; }
+magick "$work/dark/app-0-overview-routing.png" -crop 2480x1590+0+0 +repage "$work/win-raw.png"
+round "$work/win-raw.png" "$work/win.png" 2480 1590 28
+shadow "$work/win.png" "$work/win-sh.png" 60x40+0+24
+round "$work/dark/tray-send-next.png" "$work/tray.png" 600 1136 24
+shadow "$work/tray.png" "$work/tray-sh.png" 75x36+0+22
+magick -size 2840x2000 xc:none "$work/win-sh.png" -geometry +0+0 -composite \
+  "$work/tray-sh.png" -geometry +2080+640 -composite -trim +repage "$work/hero.png"
+cwebp -quiet -q 84 -m 6 -alpha_q 100 "$work/hero.png" -o "$out/hero.webp"
+
+# The social card, from its HTML source (it reads hero.webp).
+src="$repo/site/assets/social/src"
+"$chrome" --headless=new --hide-scrollbars --virtual-time-budget=4000 --window-size=1200,630 \
+  --screenshot="$repo/site/assets/social/og-card.png" "file://$src/og-card.html" 2>/dev/null
+
+echo "Wrote $(ls "$out" | wc -l | tr -d ' ') screenshots to site/assets/screenshots and the social card."
+echo "Look at each one before committing: the fixtures change with the app."

@@ -1,0 +1,47 @@
+title: PwrRoute
+tagline: Every link to the right browser.
+description: >-
+  PwrRoute is a free, open-source default browser router for macOS, Windows
+  and Linux. It sends every link to the browser and profile your rules pick,
+  hands Chrome and Edge profile links over in milliseconds, and runs your
+  Finicky config as it is.
+
+# GitHub Pages serves this repo's site under the organization's domain:
+# pwrdrvr.github.io carries the pwrdrvr.com CNAME, so a project site is
+# https://pwrdrvr.com/PwrRoute/. No custom domain of its own (no CNAME
+# file here); do not add one.
+url: https://pwrdrvr.com
+baseurl: /PwrRoute
+
+github_repo: pwrdrvr/PwrRoute
+repo_url: https://github.com/pwrdrvr/PwrRoute
+releases_url: https://github.com/pwrdrvr/PwrRoute/releases
+
+# Stable-name aliases the release workflow uploads beside the versioned
+# assets (release.yml); each is a direct download of the release marked
+# Latest. The README's buttons use the same names.
+download:
+  mac_dmg: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute.dmg
+  mac_zip: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-osx-Portable.zip
+  win_setup: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-win-Setup.exe
+  win_msi: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-win.msi
+  win_zip: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-win-Portable.zip
+  linux_deb_x64: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-linux-x64.deb
+  linux_deb_arm64: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-linux-arm64.deb
+  linux_tar_x64: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-linux-x64.tar.gz
+  linux_tar_arm64: https://github.com/pwrdrvr/PwrRoute/releases/latest/download/PwrRoute-linux-arm64.tar.gz
+
+# Built by actions/jekyll-build-pages (the github-pages gem), so only its
+# whitelisted plugins are available.
+plugins:
+  - jekyll-sitemap
+  - jekyll-redirect-from
+
+permalink: pretty
+
+# `exclude:` replaces Jekyll's default list, so it is exhaustive.
+exclude:
+  - AGENTS.md
+  - CLAUDE.md
+  - assets/social/src/
+  - .DS_Store
