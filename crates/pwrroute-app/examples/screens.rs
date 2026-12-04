@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run -p pwrroute-app --example screens -- OUT_DIR [--app-icons]
-//!     [--light] [--high-contrast] [--zoom=1.5]
+//!     [--marketing] [--light] [--high-contrast] [--zoom=1.5]
 //!     [--dark-theme=catppuccin-mocha] [--light-theme=solarized-light]
 //! ```
 //!
@@ -12,6 +12,10 @@
 //! `--app-icons` draws the apps' own icons instead, from what this Mac has
 //! installed (`app_icons.rs`): an app the fixtures name that is not
 //! installed keeps its letters.
+//!
+//! `--marketing` draws what an installed copy shows: a release build in the
+//! rail foot (this crate's version, its tag, no checkout or branch) and
+//! PwrRoute as the default browser, for the README and the website.
 //!
 //! `--only=NAME,NAME` draws only the shots so named. `--portfolio` adds the
 //! `pf-*` shots (`examples/portfolio/shots.rs`: the main window and the
@@ -379,6 +383,31 @@ mod zoom;
 #[cfg(target_os = "macos")]
 static APP_ICONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// `--marketing`: a release build that is the default browser.
+#[cfg(target_os = "macos")]
+static MARKETING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The build the rail foot names: the fixture's dev build, or under
+/// `--marketing` this version's release, as an installed copy shows it.
+#[cfg(target_os = "macos")]
+fn shown_build() -> build_info::BuildInfo {
+    let build = build_info::BuildInfo::fixture();
+    if !MARKETING.load(std::sync::atomic::Ordering::Relaxed) {
+        return build;
+    }
+    let version = env!("CARGO_PKG_VERSION").to_owned();
+    build_info::BuildInfo {
+        tag: Some(format!("v{version}")),
+        version,
+        profile: "release",
+        branch: None,
+        checkout: None,
+        dirty: false,
+        built_at: None,
+        ..build
+    }
+}
+
 #[cfg(target_os = "macos")]
 thread_local! {
     /// The strip to draw instead of macOS's: Windows' or Linux's, with
@@ -501,8 +530,12 @@ fn main() {
         flags.iter().any(|flag| flag == "--app-icons"),
         std::sync::atomic::Ordering::Relaxed,
     );
+    MARKETING.store(
+        flags.iter().any(|flag| flag == "--marketing"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let Some(dir) = dirs.into_iter().next().map(PathBuf::from) else {
-        eprintln!("usage: screens OUT_DIR [--app-icons]");
+        eprintln!("usage: screens OUT_DIR [--app-icons] [--marketing]");
         std::process::exit(2);
     };
     if let Some((width, height)) = flags.iter().find_map(|flag| {
@@ -588,7 +621,12 @@ fn main() {
             let view = view.downcast::<PwrRoute>().expect("the PwrRoute view");
             view.update(cx, |app, cx| {
                 // Contrived: the PNGs never show this checkout.
-                app.build = build_info::BuildInfo::fixture();
+                app.build = shown_build();
+                if MARKETING.load(std::sync::atomic::Ordering::Relaxed) {
+                    // Routing, as the default browser; a shot's own
+                    // prepare may still say otherwise.
+                    app.overview.status = Some(overview_model::Status::routing());
+                }
                 prepare(app, window, cx);
             });
         })
@@ -2619,7 +2657,7 @@ fn main() {
             cx.update_window(handle.into(), |view, _, cx| {
                 let view = view.downcast::<PwrRoute>().expect("the PwrRoute view");
                 view.update(cx, |app, cx| {
-                    app.build = build_info::BuildInfo::fixture();
+                    app.build = shown_build();
                     if let Some(config) = &mut app.config {
                         config.path = "~/.finicky.ts".into();
                     }
