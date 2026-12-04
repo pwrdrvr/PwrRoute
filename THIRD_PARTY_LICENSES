@@ -415,7 +415,7 @@ Apache License 2.0 (187)
 - errno@0.3.14 | https://github.com/lambda-fairy/rust-errno
 - flate2@1.1.10 | https://github.com/rust-lang/flate2-rs
 - fnv@1.0.7 | https://github.com/servo/rust-fnv
-- form_urlencoded@1.2.3 | https://github.com/servo/rust-url
+- form_urlencoded@1.2.2 | https://github.com/servo/rust-url
 - glob@0.3.4 | https://github.com/rust-lang/glob
 - hashbrown@0.17.1 | https://github.com/rust-lang/hashbrown
 - heck@0.5.0 | https://github.com/withoutboats/heck
@@ -445,7 +445,7 @@ Apache License 2.0 (187)
 - unic-langid@0.9.6 | https://github.com/zbraniecki/unic-locale
 - unicode-bidi@0.3.18 | https://github.com/servo/unicode-bidi
 - unicode-segmentation@1.13.3 | https://github.com/unicode-rs/unicode-segmentation
-- url@2.5.9 | https://github.com/servo/rust-url
+- url@2.5.8 | https://github.com/servo/rust-url
 - uuid@1.28.0 | https://github.com/uuid-rs/uuid
 - wait-timeout@0.2.1 | https://github.com/alexcrichton/wait-timeout
 - waitpid-any@0.3.0 | https://github.com/oxalica/waitpid-any
@@ -5425,7 +5425,7 @@ Applies to:
 - errno@0.3.14
 - flate2@1.1.10
 - fnv@1.0.7
-- form_urlencoded@1.2.3
+- form_urlencoded@1.2.2
 - glob@0.3.4
 - hashbrown@0.17.1
 - heck@0.5.0
@@ -5455,7 +5455,7 @@ Applies to:
 - unic-langid@0.9.6
 - unicode-bidi@0.3.18
 - unicode-segmentation@1.13.3
-- url@2.5.9
+- url@2.5.8
 - uuid@1.28.0
 - wait-timeout@0.2.1
 
@@ -9468,7 +9468,7 @@ for. Workspace crates (PwrRoute's own, MIT) are not listed.
 Dependency Summary
 ~~~~~~~~~~~~~~~~~~
 
-Apache License 2.0 (459)
+Apache License 2.0 (461)
 - xkeysym@0.2.1 | https://github.com/notgull/xkeysym
 - powerfmt@0.2.1 | https://github.com/jhpratt/powerfmt
 - deranged@0.5.9 | https://github.com/jhpratt/deranged
@@ -9533,7 +9533,7 @@ Apache License 2.0 (459)
 - self_cell@1.3.0 | https://github.com/Voultapher/self_cell
 - sys-locale@0.3.2 | https://github.com/1Password/sys-locale
 - unicode-linebreak@0.1.5 | https://github.com/axelf4/unicode-linebreak
-- ureq@3.5.1 | https://github.com/algesten/ureq
+- ureq@3.5.2 | https://github.com/algesten/ureq
 - zune-core@0.5.3 | https://github.com/etemesi254/zune-image
 - zune-jpeg@0.5.15 | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 - toml_datetime@1.1.2+spec-1.1.0 | https://github.com/toml-rs/toml
@@ -9543,6 +9543,7 @@ Apache License 2.0 (459)
 - bit_field@0.10.3 | https://github.com/phil-opp/rust-bit-field
 - bytecount@0.6.9 | https://github.com/llogiq/bytecount
 - notify-rust@4.18.2 | https://github.com/hoodie/notify-rust
+- unicode-general-category@1.1.0 | https://github.com/yeslogic/unicode-general-category
 - winapi@0.3.9 | https://github.com/retep998/winapi-rs
 - wio@0.2.2 | https://github.com/retep998/wio-rs
 - cobs@0.3.0 | https://github.com/jamesmunns/cobs.rs
@@ -9715,6 +9716,7 @@ Apache License 2.0 (459)
 - unicode-bidi@0.3.18 | https://github.com/servo/unicode-bidi
 - unicode-ccc@0.4.0 | https://github.com/RazrFalcon/unicode-ccc
 - unicode-id@0.3.7 | https://github.com/Boshen/unicode-id
+- unicode-normalization@0.1.26 | https://github.com/unicode-rs/unicode-normalization
 - unicode-properties@0.1.3 | https://github.com/unicode-rs/unicode-properties
 - unicode-segmentation@1.13.3 | https://github.com/unicode-rs/unicode-segmentation
 - unicode-vo@0.1.0 | https://github.com/RazrFalcon/unicode-vo
@@ -9794,7 +9796,7 @@ Apache License 2.0 (459)
 - accesskit_unix@0.22.1 | https://github.com/AccessKit/accesskit
 - accesskit_windows@0.34.0 | https://github.com/AccessKit/accesskit
 - allocator-api2@0.2.21 | https://github.com/zakarumych/allocator-api2
-- anyhow@1.0.104 | https://github.com/dtolnay/anyhow
+- anyhow@1.0.105 | https://github.com/dtolnay/anyhow
 - async-trait@0.1.92 | https://github.com/dtolnay/async-trait
 - dirs-sys@0.4.1 | https://github.com/dirs-dev/dirs-sys-rs
 - dirs-sys@0.5.0 | https://github.com/dirs-dev/dirs-sys-rs
@@ -9855,7 +9857,7 @@ Apache License 2.0 (459)
 - proc-macro2@1.0.107 | https://github.com/dtolnay/proc-macro2
 - profiling-procmacros@1.0.18 | https://github.com/aclysma/profiling
 - profiling@1.0.18 | https://github.com/aclysma/profiling
-- psl@2.1.251 | https://github.com/addr-rs/psl
+- psl@2.1.262 | https://github.com/addr-rs/psl
 - quote@1.0.47 | https://github.com/dtolnay/quote
 - rand@0.10.3 | https://github.com/rust-random/rand
 - rand@0.9.5 | https://github.com/rust-random/rand
@@ -9865,7 +9867,7 @@ Apache License 2.0 (459)
 - ref-cast-impl@1.0.27 | https://github.com/dtolnay/ref-cast
 - ref-cast@1.0.27 | https://github.com/dtolnay/ref-cast
 - resvg@0.46.0 | https://github.com/linebender/resvg
-- rmcp@3.9.0 | https://github.com/modelcontextprotocol/rust-sdk/
+- rmcp@3.11.0 | https://github.com/modelcontextprotocol/rust-sdk/
 - rustc-hash@2.1.3 | https://github.com/rust-lang/rustc-hash
 - rustversion@1.0.23 | https://github.com/dtolnay/rustversion
 - ryu@1.0.23 | https://github.com/dtolnay/ryu
@@ -10097,8 +10099,8 @@ MIT License (192)
 - byteorder-lite@0.1.0 | https://github.com/image-rs/byteorder-lite
 - byteorder@1.5.0 | https://github.com/BurntSushi/byteorder
 - globset@0.4.20 | https://github.com/BurntSushi/ripgrep/tree/master/crates/globset
-- jiff-core@0.1.5 | https://github.com/BurntSushi/jiff
-- jiff@0.2.43 | https://github.com/BurntSushi/jiff
+- jiff-core@0.1.8 | https://github.com/BurntSushi/jiff
+- jiff@0.2.46 | https://github.com/BurntSushi/jiff
 - memchr@2.8.3 | https://github.com/BurntSushi/memchr
 - walkdir@2.5.0 | https://github.com/BurntSushi/walkdir
 - nix@0.31.3 | https://github.com/nix-rust/nix
@@ -10123,9 +10125,10 @@ MIT License (192)
 - generic-array@0.14.7 | https://github.com/fizyk20/generic-array.git
 - quick-xml@0.41.0 | https://github.com/tafia/quick-xml
 
-Unicode License v3 (24)
+Unicode License v3 (25)
 - unicode-id-start@1.5.0 | https://github.com/Boshen/unicode-id-start
 - unicode-ident@1.0.27 | https://github.com/dtolnay/unicode-ident
+- unicode-normalization@0.1.26 | https://github.com/unicode-rs/unicode-normalization
 - icu_collections@2.3.0 | https://github.com/unicode-org/icu4x
 - icu_locale_core@2.3.0 | https://github.com/unicode-org/icu4x
 - icu_locale_fallback@2.3.0 | https://github.com/unicode-org/icu4x
@@ -10184,7 +10187,7 @@ BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License (10)
 - encoding_rs@0.8.42 | https://github.com/hsivonen/encoding_rs
 
 BSD Zero Clause License (4)
-- interprocess@2.4.8 | https://github.com/kotauskas/interprocess
+- interprocess@2.4.9 | https://github.com/kotauskas/interprocess
 - recvmsg@1.0.0
 - doctest-file@1.1.1 | https://codeberg.org/Goat7658/doctest-file
 - adler2@2.0.1 | https://github.com/oyvindln/adler2
@@ -10217,7 +10220,7 @@ BSD Zero Clause License (0BSD)
 -----------------------------------------------------------
 
 Applies to:
-- interprocess@2.4.8
+- interprocess@2.4.9
 
 BSD Zero Clause License
 
@@ -12947,7 +12950,7 @@ Applies to:
 - self_cell@1.3.0
 - sys-locale@0.3.2
 - unicode-linebreak@0.1.5
-- ureq@3.5.1
+- ureq@3.5.2
 - zune-core@0.5.3
 - zune-jpeg@0.5.15
 
@@ -13582,6 +13585,7 @@ Applies to:
 - bit_field@0.10.3
 - bytecount@0.6.9
 - notify-rust@4.18.2
+- unicode-general-category@1.1.0
 - winapi@0.3.9
 - wio@0.2.2
 
@@ -16239,6 +16243,7 @@ Applies to:
 - unicode-bidi@0.3.18
 - unicode-ccc@0.4.0
 - unicode-id@0.3.7
+- unicode-normalization@0.1.26
 - unicode-properties@0.1.3
 - unicode-segmentation@1.13.3
 - unicode-vo@0.1.0
@@ -20068,7 +20073,7 @@ Applies to:
 - accesskit_unix@0.22.1
 - accesskit_windows@0.34.0
 - allocator-api2@0.2.21
-- anyhow@1.0.104
+- anyhow@1.0.105
 - async-trait@0.1.92
 - dirs-sys@0.4.1
 - dirs-sys@0.5.0
@@ -20129,7 +20134,7 @@ Applies to:
 - proc-macro2@1.0.107
 - profiling-procmacros@1.0.18
 - profiling@1.0.18
-- psl@2.1.251
+- psl@2.1.262
 - quote@1.0.47
 - rand@0.10.3
 - rand@0.9.5
@@ -20139,7 +20144,7 @@ Applies to:
 - ref-cast-impl@1.0.27
 - ref-cast@1.0.27
 - resvg@0.46.0
-- rmcp@3.9.0
+- rmcp@3.11.0
 - rustc-hash@2.1.3
 - rustversion@1.0.23
 - ryu@1.0.23
@@ -24787,8 +24792,8 @@ Applies to:
 - byteorder-lite@0.1.0
 - byteorder@1.5.0
 - globset@0.4.20
-- jiff-core@0.1.5
-- jiff@0.2.43
+- jiff-core@0.1.8
+- jiff@0.2.46
 - memchr@2.8.3
 - walkdir@2.5.0
 
@@ -25715,6 +25720,7 @@ Unicode License v3 (Unicode-3.0)
 Applies to:
 - unicode-id-start@1.5.0
 - unicode-ident@1.0.27
+- unicode-normalization@0.1.26
 
 UNICODE LICENSE V3
 
