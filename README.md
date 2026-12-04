@@ -46,7 +46,8 @@ things:
   starts a whole second copy of the browser just to hand the link to the copy
   that's already running, and you wait for it on every link. PwrRoute hands
   the link to the running browser directly: across 1,469 real links into Edge
-  profiles, the median took **6.6 ms** and 99.7% took under 100 ms. Google
+  profiles on one Mac, the median took **6.6 ms** and 99.7% took under
+  100 ms. Google
   Chrome, Chromium and Microsoft Edge, every channel; other browsers open the
   usual way.
 - **Every desktop.** The same rules on macOS, Windows and Linux.
@@ -174,7 +175,7 @@ set value:
 | --- | --- | --- |
 | Platforms | macOS, Windows, Linux | macOS |
 | Built with | Rust: a native GPUI window, QuickJS for configs | Go and Objective-C, with a Svelte UI in a web view |
-| Opening a Chrome or Edge profile on macOS | Hands the link to the running browser: median 6.6 ms | `open -n` starts a second browser process for every link |
+| Opening a Chrome or Edge profile on macOS | Hands the link to the running browser: median 6.6 ms | `open -n` starts a second browser process for every profile link |
 | Finicky v4 `.js` / `.ts` configs | Yes, same locations, same API | Yes |
 | Visual rules | Yes, alongside a config, with a choice of which goes first | In 4.4.0-alpha (not yet in a stable release) |
 | Import config rules into visual rules | Yes | No |

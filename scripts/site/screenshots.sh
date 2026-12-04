@@ -35,6 +35,13 @@ screens="${CARGO_TARGET_DIR:-$repo/target}/debug/examples/screens"
 "$screens" "$work/light" --app-icons --marketing --light >/dev/null
 
 webp() { cwebp -quiet -q 82 -m 6 "$1" -o "$2"; }
+# An image's width or height, so crops and masks follow the window's real size.
+width() { magick identify -format '%w' "$1"; }
+height() { magick identify -format '%h' "$1"; }
+
+# Only this run's images: a shot that was dropped or renamed must not stay
+# published from an earlier run.
+rm -f "$out"/*.webp
 
 # Whole screens: the example's name, then the site's.
 while read -r shot name; do
@@ -55,7 +62,7 @@ webp "$work/light/app-0-overview-routing.png" "$out/overview-light.webp"
 
 # Settings panes are tall: keep the top, where each pane says what it is.
 while read -r shot name height; do
-  magick "$work/dark/$shot.png" -crop "2116x$height+0+0" +repage "$work/$name.png"
+  magick "$work/dark/$shot.png" -crop "$(width "$work/dark/$shot.png")x$height+0+0" +repage "$work/$name.png"
   webp "$work/$name.png" "$out/$name.webp"
 done <<'EOF'
 settings-1a local-agents 1560
@@ -70,13 +77,20 @@ round() { # in out width height radius
     -alpha off -compose CopyOpacity -composite "$2"
 }
 shadow() { magick "$1" \( +clone -background black -shadow "$3" \) +swap -background none -layers merge +repage "$2"; }
-magick "$work/dark/app-0-overview-routing.png" -crop 2480x1590+0+0 +repage "$work/win-raw.png"
-round "$work/win-raw.png" "$work/win.png" 2480 1590 28
+# The window is cut to 1590px tall (its top, down to the routing map); the
+# tray hangs off its lower right, 400px in from the window's right edge.
+overview="$work/dark/app-0-overview-routing.png"
+tray_src="$work/dark/tray-send-next.png"
+win_w=$(width "$overview")
+tray_w=$(width "$tray_src")
+tray_h=$(height "$tray_src")
+magick "$overview" -crop "${win_w}x1590+0+0" +repage "$work/win-raw.png"
+round "$work/win-raw.png" "$work/win.png" "$win_w" 1590 28
 shadow "$work/win.png" "$work/win-sh.png" 60x40+0+24
-round "$work/dark/tray-send-next.png" "$work/tray.png" 600 1136 24
+round "$tray_src" "$work/tray.png" "$tray_w" "$tray_h" 24
 shadow "$work/tray.png" "$work/tray-sh.png" 75x36+0+22
-magick -size 2840x2000 xc:none "$work/win-sh.png" -geometry +0+0 -composite \
-  "$work/tray-sh.png" -geometry +2080+640 -composite -trim +repage "$work/hero.png"
+magick -size "$((win_w + tray_w))x$((1590 + tray_h))" xc:none "$work/win-sh.png" -geometry +0+0 -composite \
+  "$work/tray-sh.png" -geometry "+$((win_w - 400))+$((1590 - tray_h + 186))" -composite -trim +repage "$work/hero.png"
 cwebp -quiet -q 84 -m 6 -alpha_q 100 "$work/hero.png" -o "$out/hero.webp"
 
 # The social card, from its HTML source beside copies of what it shows.
