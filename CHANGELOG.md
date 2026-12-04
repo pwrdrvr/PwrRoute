@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.19.1 - 2026-12-04
+
+- Dependency maintenance - Refreshes URL parsing, public-suffix data used by domain suggestions, local-time handling, interprocess communication, HTTP requests and the MCP SDK, with updated third-party notices. Includes anyhow 1.0.105, Jiff 0.2.46, url 2.5.9, interprocess 2.4.9, ureq 3.5.2, psl 2.1.262 and rmcp 3.11.0.
+- Documentation - The README now includes an Overview hero and screenshot gallery covering Rules, Test a link, Activity, Finicky import, Local agents and tray states, plus links to the product and comparison pages.
+
 ## v0.19.0 - 2026-11-19
 
 - Updates after sleep - Automatic update checks use wall-clock deadlines, so sleeping through the six-hour check interval no longer requires another six hours of awake time. After waking with an overdue check, PwrRoute allows 30 seconds to settle and runs one check without replaying every missed interval. Startup checks and the regular six-hour cadence remain in place.
