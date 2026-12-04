@@ -18,8 +18,8 @@ use pwrroute_router::{
 
 use crate::app::{PwrRoute, Screen, Selection};
 use crate::{
-    activity, activity_actions, assets, build_info, default_browser, draws, mcp, overview_model,
-    rules_store, setup, wanted, win,
+    activity, activity_actions, assets, build_info, default_browser, draws, fixtures, mcp,
+    overview_model, rules_store, setup, wanted, win,
 };
 
 /// What a shot does to the window before it is drawn, as `screens.rs`'s
@@ -83,8 +83,6 @@ const RULES: &str = r#"{
 
 // Test a link's: both rewrites apply, then rule 3 (sent from Mail).
 const SOCIAL: &str = "https://social.example.com/acme/status/1842?utm_source=mail&s=20";
-// `fixtures::OPENERS`' Mail.
-const FROM_MAIL: usize = 2;
 const SLACK: (&str, &str) = ("Slack", "com.tinyspeck.slackmacgap");
 const MAIL: (&str, &str) = ("Mail", "com.apple.mail");
 const MESSAGES: (&str, &str) = ("Messages", "com.apple.MobileSMS");
@@ -110,17 +108,19 @@ fn dress(app: &mut PwrRoute, cx: &mut Context<'_, PwrRoute>) {
         cx,
     );
     app.overview.status = Some(overview_model::Status::routing());
-    // The commit these shots were built from, drawn as its release
-    // line: never the checkout, branch or a dev build's block.
-    let built = build_info::BuildInfo::current();
-    let version = built.version.clone();
+    // A release line with this version only: the fixture's build, never
+    // this checkout's commit, branch or path.
+    let version = env!("CARGO_PKG_VERSION");
     app.build = build_info::BuildInfo {
+        version: version.to_owned(),
         profile: "release",
+        commit: None,
+        subject: None,
         tag: Some(format!("v{version}")),
         branch: None,
         dirty: false,
         checkout: None,
-        ..built
+        ..build_info::BuildInfo::fixture()
     };
 }
 
@@ -227,7 +227,7 @@ fn records() -> Vec<DispatchRecord> {
         steps.push(Step::Launched { dry_run: false });
         DispatchRecord {
             id: DispatchId(id),
-            received_at: now - Duration::from_secs(secs_ago),
+            received_at: fixtures::ago(now, secs_ago),
             privacy: Privacy::Full,
             link: Link::new(url, Source::AppleEvent).with_opener(Some(OpenerInfo {
                 name: from.0.into(),
@@ -382,7 +382,11 @@ pub fn shots(dir: &Path, shoot: &dyn Fn(&str, Option<PathBuf>, &Prepare)) {
         feed(app, cx);
         store(app, cx);
         app.test.url.set(SOCIAL);
-        app.test.opener = FROM_MAIL;
+        // Mail, found by bundle id: Activity's re-test fixes the list's order.
+        app.test.opener = fixtures::OPENERS
+            .iter()
+            .position(|opener| opener.is_some_and(|o| o.bundle_id == MAIL.1))
+            .expect("fixtures::OPENERS offers Mail");
         app.navigate(Screen::TestLink, window, cx);
     });
     shoot("pf-activity", None, &|app, window, cx| {

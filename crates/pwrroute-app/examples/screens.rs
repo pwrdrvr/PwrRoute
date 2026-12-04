@@ -540,7 +540,12 @@ fn main() {
     });
     // `--raw-zoom=3`: a scale past View › Zoom's steps, for print-size
     // captures of the small windows. The layout is the same, larger.
-    if let Some(raw) = flag_value("--raw-zoom=").and_then(|raw| raw.parse::<f32>().ok()) {
+    if let Some(raw) = flag_value("--raw-zoom=") {
+        let raw: f32 = raw
+            .parse()
+            .ok()
+            .filter(|zoom: &f32| zoom.is_finite() && *zoom > 0.0)
+            .unwrap_or_else(|| panic!("--raw-zoom= takes a positive number, not {raw:?}"));
         theme::set(theme::Theme {
             zoom: raw,
             ..theme::current()
@@ -607,10 +612,6 @@ fn main() {
         image.save(&path).expect("write the PNG");
         println!("{}", path.display());
     };
-
-    if portfolio {
-        portfolio::shots(&dir, &shoot);
-    }
 
     // The window lands on Overview: these open Rules, as a click does.
     shoot("app-1a", None, &|app, window, cx| {
@@ -2898,6 +2899,12 @@ fn main() {
         let path = dir.join(format!("{name}.png"));
         image.save(&path).expect("write the PNG");
         println!("{}", path.display());
+    }
+
+    // Last: they install a contrived default-browser answer, which is
+    // thread-local and would show in every shot after them.
+    if portfolio {
+        portfolio::shots(&dir, &shoot);
     }
 }
 

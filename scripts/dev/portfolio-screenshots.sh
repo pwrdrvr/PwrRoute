@@ -9,17 +9,24 @@
 # macOS only (the headless renderer is Metal). Light unless --dark.
 set -euo pipefail
 
+out=${1:?usage: portfolio-screenshots.sh OUT_DIR [--dark]}
+# Where the caller meant, before the cd below: a relative OUT_DIR is theirs.
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+# One flag, never an empty array: macOS's bash 3.2 calls "${a[@]}" of an
+# empty array unbound under set -u.
+palette=light
+theme=--light
+if [[ "${2:-}" == --dark ]]; then
+  palette=dark
+  theme=--dark-theme=tangerine-dark
+fi
+
 cd "$(dirname "$0")/../.."
 
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "The screens example renders with Metal: macOS only." >&2
   exit 1
-fi
-
-out=${1:?usage: portfolio-screenshots.sh OUT_DIR [--dark]}
-theme=(--light)
-if [[ "${2:-}" == --dark ]]; then
-  theme=()
 fi
 
 cargo build --locked -p pwrroute-app --example screens
@@ -31,10 +38,10 @@ trap 'rm -rf "$work"' EXIT
 # The headless renderer draws at 2x; the zoom makes up the rest. 1.5 is a
 # View > Zoom step; the two small windows go past the last step (2.0) as
 # a plain scale factor, same layout.
-"$bin" "$work" "${theme[@]}" --zoom=1.5 --portfolio \
+"$bin" "$work" "$theme" --zoom=1.5 --portfolio \
   --only=pf-rules,pf-rule-editor,pf-test-link,pf-activity,pf-activity-no-rule >/dev/null
-"$bin" "$work" "${theme[@]}" --raw-zoom=3.5 --portfolio --only=pf-approval >/dev/null
-"$bin" "$work" "${theme[@]}" --raw-zoom=2.5 --only=first-run-plain >/dev/null
+"$bin" "$work" "$theme" --raw-zoom=3.5 --portfolio --only=pf-approval >/dev/null
+"$bin" "$work" "$theme" --raw-zoom=2.5 --only=first-run-plain >/dev/null
 
 # file | rendered as | caption
 shots=(
@@ -47,7 +54,6 @@ shots=(
   "07-first-run|first-run-plain|The first-run window: where every other link should go (Google Chrome, Personal), then the step that makes PwrRoute the default browser."
 )
 
-mkdir -p "$out"
 commit=$(git rev-parse HEAD)
 # [workspace.package]'s version, the first `version =` in Cargo.toml.
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
@@ -59,7 +65,7 @@ fi
   echo "# PwrRoute portfolio screenshots"
   echo
   echo "- App: PwrRoute v$version, commit \`$commit\`$dirty."
-  echo "- Rendered $(date +%F) by \`scripts/dev/portfolio-screenshots.sh\` with the headless Metal renderer (\`crates/pwrroute-app/examples/screens.rs --portfolio\`), ${theme[*]:-dark} palette."
+  echo "- Rendered $(date +%F) by \`scripts/dev/portfolio-screenshots.sh\` with the headless Metal renderer (\`crates/pwrroute-app/examples/screens.rs --portfolio\`), $palette palette."
   echo "- Lossless RGBA PNG, opaque, window content only (no title bar buttons, shadow or desktop). Each file is a direct render at its final size; nothing is upscaled."
   echo "- Fictional data only: example.com, .org, .net and acme.example hosts, Work and Personal profiles, letter badges instead of app icons. Routing status, the default browser and the release build line are contrived; nothing is read from the machine."
   echo

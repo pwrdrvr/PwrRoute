@@ -80,7 +80,7 @@ pub const TEST_OPENER: usize = 1;
 /// the "today" counts the tests assert would stop adding up (seen on CI at
 /// 00:03 UTC). When less time than the longest offset has passed since
 /// midnight, the offsets are compressed into that window, in order.
-fn ago(now: SystemTime, secs: u64) -> SystemTime {
+pub(crate) fn ago(now: SystemTime, secs: u64) -> SystemTime {
     /// Longer than any offset the fixtures use.
     const SPAN: u64 = 20 * 60;
     let local_now = local_time::at(now).expect("valid fixture time");
