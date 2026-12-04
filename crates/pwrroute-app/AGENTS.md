@@ -740,7 +740,11 @@ their own modules.
   Activity's table scrolls sideways past `column::TABLE_MIN`; Today's
   tiles go in pairs. The `screens` example takes `--light`,
   `--high-contrast`, `--zoom=1.5`, `--display=WxH`, and
-  `--dark-theme=<id>` / `--light-theme=<id>`.
+  `--dark-theme=<id>` / `--light-theme=<id>`; `--only=` picks shots and
+  `--raw-zoom=` scales past the zoom steps. Its `--portfolio` shots
+  (`examples/portfolio/shots.rs`) are print captures over fictional data;
+  `scripts/dev/portfolio-screenshots.sh OUT_DIR` renders, names and
+  captions them. Change their captions there when a view changes.
 - **Live accessibility and motion (PWR-24; audit 2026-10-31).** Keep
   `accessibility_prefs`' two-second macOS/Windows poll: it works with all
   windows closed, catches changes across sleep and also follows the OS

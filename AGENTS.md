@@ -76,6 +76,7 @@ cargo xtask bundle               # macOS: target/bundle/PwrRoute.app, zip, DMG (
 bash scripts/dev/start.sh        # macOS: target/dev/PwrRoute.app; requests default ownership
 cargo run -p pwrroute-engine --example resolve -- --config FILE URL...
 cargo run -p pwrroute-app --example screens -- DIR   # macOS: each screen as a PNG
+bash scripts/dev/portfolio-screenshots.sh DIR        # macOS: print-size portfolio PNGs + manifest
 ```
 
 `cargo xtask lint` chains rustfmt → CI classifier and packaging tests → clippy
