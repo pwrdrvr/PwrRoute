@@ -17,6 +17,12 @@
 //! rail foot (this crate's version, its tag, no checkout or branch) and
 //! PwrRoute as the default browser, for the README and the website.
 //!
+//! `--only=NAME,NAME` draws only the shots so named. `--portfolio` adds the
+//! `pf-*` shots (`examples/portfolio/shots.rs`: the main window and the
+//! agent approval window over fictional data, for print);
+//! `scripts/dev/portfolio-screenshots.sh` renders and names them.
+//! `--raw-zoom=N` scales past View › Zoom's last step, same layout.
+//!
 //! `--light` and `--high-contrast` draw the light palette and the Increase
 //! Contrast one (`theme.rs`), whatever Settings › General's Theme says;
 //! `--dark-theme=` and `--light-theme=` pick the color theme each scheme
@@ -409,6 +415,31 @@ thread_local! {
     static CHROME: std::cell::Cell<Option<chrome::Chrome>> = const { std::cell::Cell::new(None) };
 }
 
+/// `--only=NAME,NAME`: draw only the shots so named.
+#[cfg(target_os = "macos")]
+static ONLY: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn wanted(name: &str) -> bool {
+    ONLY.get()
+        .is_none_or(|only| only.iter().any(|wanted| wanted == name))
+}
+
+/// The agent approval window (`--portfolio`): only `ApprovalWindow` is
+/// drawn, nothing is served.
+#[cfg(target_os = "macos")]
+#[path = "../src/mcp.rs"]
+mod mcp;
+
+/// The `--portfolio` shots: print captures over fictional data.
+#[cfg(target_os = "macos")]
+#[path = "portfolio/shots.rs"]
+mod portfolio;
+
+/// The approval outcome's "open PwrRoute": no main window here.
+#[cfg(target_os = "macos")]
+fn show_main_window(_: &mut gpui_kit::App) {}
+
 /// Each window's fonts, the apps' icons when asked for, and the menus and
 /// shortcuts of the strip being drawn.
 #[cfg(target_os = "macos")]
@@ -540,12 +571,32 @@ fn main() {
         increase_contrast: flags.iter().any(|flag| flag == "--high-contrast"),
         zoom: theme::snap_zoom(zoom),
     });
+    // `--raw-zoom=3`: a scale past View › Zoom's steps, for print-size
+    // captures of the small windows. The layout is the same, larger.
+    if let Some(raw) = flag_value("--raw-zoom=") {
+        let raw: f32 = raw
+            .parse()
+            .ok()
+            .filter(|zoom: &f32| zoom.is_finite() && *zoom > 0.0)
+            .unwrap_or_else(|| panic!("--raw-zoom= takes a positive number, not {raw:?}"));
+        theme::set(theme::Theme {
+            zoom: raw,
+            ..theme::current()
+        });
+    }
+    if let Some(only) = flag_value("--only=") {
+        let _ = ONLY.set(only.split(',').map(str::to_owned).collect());
+    }
+    let portfolio = flags.iter().any(|flag| flag == "--portfolio");
     std::fs::create_dir_all(&dir).expect("create the output directory");
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/home");
     let config = home.join(".finicky.ts");
 
     type Prepare = dyn Fn(&mut PwrRoute, &mut Window, &mut Context<'_, PwrRoute>);
     let shoot = |name: &str, config: Option<PathBuf>, prepare: &Prepare| {
+        if !wanted(name) {
+            return;
+        }
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(assets::Assets),
@@ -1318,6 +1369,9 @@ fn main() {
             ),
         ];
         for (name, model, unfolded) in shots {
+            if !wanted(name) {
+                continue;
+            }
             let mut cx = HeadlessAppContext::with_platform(
                 gpui_kit::platform::current_platform(true).text_system(),
                 Arc::new(assets::Assets),
@@ -1497,6 +1551,9 @@ fn main() {
             ("first-run-3", step_3, first_run::Picking::None),
             ("first-run-3-done", done, first_run::Picking::None),
         ] {
+            if !wanted(name) {
+                continue;
+            }
             let mut cx = HeadlessAppContext::with_platform(
                 gpui_kit::platform::current_platform(true).text_system(),
                 Arc::new(assets::Assets),
@@ -1548,6 +1605,9 @@ fn main() {
         ("importer-place", importer::Step::Place, 0),
         ("importer-source", importer::Step::Source, 0),
     ] {
+        if !wanted(name) {
+            continue;
+        }
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(assets::Assets),
@@ -1667,6 +1727,9 @@ fn main() {
         ("settings-diagnostics", settings::Pane::Diagnostics, 900.0),
         ("settings-about", settings::Pane::About, 700.0),
     ] {
+        if !wanted(name) {
+            continue;
+        }
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(assets::Assets),
@@ -1846,6 +1909,9 @@ fn main() {
             (880.0, 640.0),
         ),
     ] {
+        if !wanted(name) {
+            continue;
+        }
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(assets::Assets),
@@ -2171,6 +2237,9 @@ fn main() {
             ("first-run-access-partial", access_partial, Picking::None),
             ("first-run-access-done", access_done, Picking::None),
         ] {
+            if !wanted(name) {
+                continue;
+            }
             // The access step is tall; its shots show the whole window.
             let height = if name.starts_with("first-run-access") {
                 860.0
@@ -2553,6 +2622,9 @@ fn main() {
             },
         ];
         for shot in shots {
+            if !wanted(shot.name) {
+                continue;
+            }
             let mut cx = HeadlessAppContext::with_platform(
                 gpui_kit::platform::current_platform(true).text_system(),
                 Arc::new(assets::Assets),
@@ -2799,6 +2871,9 @@ fn main() {
             settings::fixtures::configuration_everything_else_not_saved(),
         ),
     ] {
+        if !wanted(name) {
+            continue;
+        }
         let mut configuration = configuration;
         if name == "settings-configuration-finicky-rules" {
             configuration.import = None;
@@ -2862,6 +2937,12 @@ fn main() {
         let path = dir.join(format!("{name}.png"));
         image.save(&path).expect("write the PNG");
         println!("{}", path.display());
+    }
+
+    // Last: they install a contrived default-browser answer, which is
+    // thread-local and would show in every shot after them.
+    if portfolio {
+        portfolio::shots(&dir, &shoot);
     }
 }
 

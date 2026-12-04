@@ -83,6 +83,7 @@ bash scripts/dev/start.sh        # macOS: target/dev/PwrRoute.app; requests defa
 cargo run -p pwrroute-engine --example resolve -- --config FILE URL...
 cargo run -p pwrroute-app --example screens -- DIR   # macOS: each screen as a PNG
 bash scripts/site/screenshots.sh OUT   # macOS: product-page images, OUT = pwrdrvr.github.io/public/pwrroute
+bash scripts/dev/portfolio-screenshots.sh DIR        # macOS: print-size portfolio PNGs + manifest
 ```
 
 `cargo xtask lint` chains rustfmt → CI classifier and packaging tests → clippy
