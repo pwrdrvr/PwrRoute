@@ -40,6 +40,12 @@ router resolves every link, opens it through `pwrroute-browsers`' launcher
   `AGENTS.md` and `CONTRACT.md`.
 - `xtask` — lint, test, license notices, release checks, packaging and E2E.
 
+The product and comparison pages are not in this repo: they live in
+`pwrdrvr/pwrdrvr.github.io` at pwrdrvr.com/pwrroute (its `docs/pwrroute.md`
+has the claim rules), so screenshots never enter this history. The README
+loads its images from there. Never enable GitHub Pages on this repo: its
+project site would take pwrdrvr.com/PwrRoute/.
+
 Port, don't invent: the design in `design/` decides the shape. Read
 `design/PwrRoute - Name and Brief.dc.html` first. The PwrFinicky rough cut (a
 fork of Finicky, Go + Electron) is reference only; Go and Electron are gone.
@@ -76,6 +82,7 @@ cargo xtask bundle               # macOS: target/bundle/PwrRoute.app, zip, DMG (
 bash scripts/dev/start.sh        # macOS: target/dev/PwrRoute.app; requests default ownership
 cargo run -p pwrroute-engine --example resolve -- --config FILE URL...
 cargo run -p pwrroute-app --example screens -- DIR   # macOS: each screen as a PNG
+bash scripts/site/screenshots.sh OUT   # macOS: product-page images, OUT = pwrdrvr.github.io/public/pwrroute
 ```
 
 `cargo xtask lint` chains rustfmt → CI classifier and packaging tests → clippy

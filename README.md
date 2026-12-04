@@ -26,7 +26,11 @@ macOS, Windows and Linux. Runs your Finicky config.</p>
 
 <sub>macOS 11 or newer, Intel and Apple silicon · Windows 10 or 11, x64 · Linux x64 and arm64 · MIT</sub><br>
 <sub>Signed and notarized for macOS, signed for Windows, and both keep themselves up to date.</sub><br>
-<sub>By <a href="https://pwrdrvr.com">PwrDrvr LLC</a></sub>
+<sub>By <a href="https://pwrdrvr.com">PwrDrvr LLC</a> · <a href="https://pwrdrvr.com/pwrroute/">pwrdrvr.com/pwrroute</a> · <a href="https://pwrdrvr.com/pwrroute/compare/">How it compares</a></sub>
+
+<br><br>
+
+<img src="https://pwrdrvr.com/pwrroute/screenshots/hero.webp" alt="PwrRoute's Overview: rules drawn as lines to the Chrome, Arc and Firefox profiles they open, with the tray sending the next 3 links to Microsoft Edge · Work." width="900">
 
 </div>
 
@@ -38,13 +42,14 @@ and the client's links in the client's.
 over ten years, and PwrRoute started as a fork of it. We wanted three more
 things:
 
-- **No wait.** On macOS, Finicky opens a Chromium profile with `open -n`,
-  which starts a second copy of the browser just to hand the link to the
-  copy that's already running. When the browser hasn't been used for a
-  while, that can take 2–3 seconds. For Chrome, Chromium and Edge (every
-  channel), PwrRoute writes the link straight to the running browser over
-  the socket the browser uses for itself, so the tab opens right away. More
-  browsers follow as each one's protocol is verified.
+- **No wait.** On macOS, opening a link in a Chrome or Edge profile usually
+  starts a whole second copy of the browser just to hand the link to the copy
+  that's already running, and you wait for it on every link. PwrRoute hands
+  the link to the running browser directly: across 1,469 real links into Edge
+  profiles on one Mac, the median took **6.6 ms** and 99.7% took under
+  100 ms. Google
+  Chrome, Chromium and Microsoft Edge, every channel; other browsers open the
+  usual way.
 - **Every desktop.** The same rules on macOS, Windows and Linux.
 - **Rules you can see.** A visual editor, a trace that says why each link
   went where it did, and a history of recent links so you can write a rule
@@ -52,6 +57,32 @@ things:
 
 PwrRoute runs your Finicky v4 `.js` or `.ts` config as it is: same file
 locations, same API. You can try PwrRoute and go back to Finicky at any time.
+
+## Screenshots
+
+All contrived data; [the website](https://pwrdrvr.com/pwrroute/) has more.
+
+<table>
+<tr>
+<td width="50%"><img src="https://pwrdrvr.com/pwrroute/screenshots/rules.webp" alt="The Rules screen: rewrites, then rules matching URL patterns to Chrome, Firefox and Arc profiles, with the rule editor open."><br><sub><b>Rules.</b> Rewrites run first, then the first matching rule opens the link.</sub></td>
+<td width="50%"><img src="https://pwrdrvr.com/pwrroute/screenshots/test-link.webp" alt="Test a link: an x.com link from Slack is rewritten, loses its tracking parameter, and opens in Firefox."><br><sub><b>Test a link.</b> Every rewrite and rule a link passes, and where it opens.</sub></td>
+</tr>
+<tr>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/add-rule.webp" alt="Adding a rule for a link from Activity, with pattern suggestions from narrowest to the whole domain."><br><sub><b>Make a rule from a link.</b> Suggested patterns, narrowest first, and what else each would catch.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/activity.webp" alt="Activity: recent links with the app they came from, the rule that decided, the browser they opened in and how long it took."><br><sub><b>Activity.</b> Recent links with their trace, kept in memory.</sub></td>
+</tr>
+<tr>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/finicky-import.webp" alt="Importing a Finicky config into visual rules, with the rules that stay JavaScript marked."><br><sub><b>Finicky import.</b> Visual rules from your config, and what stays in code.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/local-agents.webp" alt="Settings › Local agents: the MCP server, setup commands for Claude Code and Codex, and approved agents."><br><sub><b>Local agents.</b> An MCP server, with approval and roles.</sub></td>
+</tr>
+</table>
+
+<p align="center">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-send-next.webp" alt="The tray sending the next 3 links to Microsoft Edge · Work." width="260">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-hold-next.webp" alt="The tray holding the next link unopened." width="260">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-quick-rule.webp" alt="The tray's recent links with a + Rule button." width="260">
+<br><sub><b>The tray.</b> Send or hold the next few links, then your rules take over again; or make a rule from a recent link.</sub>
+</p>
 
 ## Install
 
@@ -144,7 +175,7 @@ set value:
 | --- | --- | --- |
 | Platforms | macOS, Windows, Linux | macOS |
 | Built with | Rust: a native GPUI window, QuickJS for configs | Go and Objective-C, with a Svelte UI in a web view |
-| Opening a Chrome or Edge profile on macOS | Hands the link to the running browser over its own socket | `open -n` starts a second browser process to hand it off |
+| Opening a Chrome or Edge profile on macOS | Hands the link to the running browser: median 6.6 ms | `open -n` starts a second browser process for every profile link |
 | Finicky v4 `.js` / `.ts` configs | Yes, same locations, same API | Yes |
 | Visual rules | Yes, alongside a config, with a choice of which goes first | In 4.4.0-alpha (not yet in a stable release) |
 | Import config rules into visual rules | Yes | No |
