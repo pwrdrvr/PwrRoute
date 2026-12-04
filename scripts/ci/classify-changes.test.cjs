@@ -77,9 +77,6 @@ for (const [name, paths] of [
   ['design mirror', [
     'design/PwrRoute Send Links.dc.html', 'design/pwrroute.css', 'design/support.js', 'design/SOURCE.md',
   ]],
-  ['marketing site', [
-    'site/index.html', 'site/_config.yml', 'site/assets/css/site.css', 'site/assets/screenshots/hero.webp',
-  ]],
   ['Dependabot configuration', ['.github/dependabot.yml']],
   ['issue and PR templates', ['.github/ISSUE_TEMPLATE/bug_report.yml', '.github/PULL_REQUEST_TEMPLATE/custom.yml']],
   ['mixed non-code categories', [...releaseSkill, 'docs/example.json', '.github/dependabot.yml']],
@@ -98,7 +95,6 @@ for (const path of [
   'licenses/bundled.txt', 'LICENSE', 'THIRD_PARTY_LICENSES', 'CHANGELOG.md',
   '.gitattributes', '.gitignore', '.agents/config.toml', '.agents/skills-other/script.sh',
   'unknown.yaml', 'crates/pwrroute-app/design/canvas.html', 'designs/canvas.html',
-  '.github/workflows/pages.yml', 'sites/index.html', 'crates/pwrroute-app/site/index.html',
 ]) {
   test(`${path} alone or mixed with skills runs full CI`, async () => {
     for (const paths of [[path], [...releaseSkill, path]]) {

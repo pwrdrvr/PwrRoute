@@ -26,11 +26,11 @@ macOS, Windows and Linux. Runs your Finicky config.</p>
 
 <sub>macOS 11 or newer, Intel and Apple silicon · Windows 10 or 11, x64 · Linux x64 and arm64 · MIT</sub><br>
 <sub>Signed and notarized for macOS, signed for Windows, and both keep themselves up to date.</sub><br>
-<sub>By <a href="https://pwrdrvr.com">PwrDrvr LLC</a> · <a href="https://pwrdrvr.com/PwrRoute/">pwrdrvr.com/PwrRoute</a> · <a href="https://pwrdrvr.com/PwrRoute/compare/">How it compares</a></sub>
+<sub>By <a href="https://pwrdrvr.com">PwrDrvr LLC</a> · <a href="https://pwrdrvr.com/pwrroute/">pwrdrvr.com/pwrroute</a> · <a href="https://pwrdrvr.com/pwrroute/compare/">How it compares</a></sub>
 
 <br><br>
 
-<img src="site/assets/screenshots/hero.webp" alt="PwrRoute's Overview: rules drawn as lines to the Chrome, Arc and Firefox profiles they open, with the tray sending the next 3 links to Microsoft Edge · Work." width="900">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/hero.webp" alt="PwrRoute's Overview: rules drawn as lines to the Chrome, Arc and Firefox profiles they open, with the tray sending the next 3 links to Microsoft Edge · Work." width="900">
 
 </div>
 
@@ -59,27 +59,27 @@ locations, same API. You can try PwrRoute and go back to Finicky at any time.
 
 ## Screenshots
 
-All contrived data; [the website](https://pwrdrvr.com/PwrRoute/) has more.
+All contrived data; [the website](https://pwrdrvr.com/pwrroute/) has more.
 
 <table>
 <tr>
-<td width="50%"><img src="site/assets/screenshots/rules.webp" alt="The Rules screen: rewrites, then rules matching URL patterns to Chrome, Firefox and Arc profiles, with the rule editor open."><br><sub><b>Rules.</b> Rewrites run first, then the first matching rule opens the link.</sub></td>
-<td width="50%"><img src="site/assets/screenshots/test-link.webp" alt="Test a link: an x.com link from Slack is rewritten, loses its tracking parameter, and opens in Firefox."><br><sub><b>Test a link.</b> Every rewrite and rule a link passes, and where it opens.</sub></td>
+<td width="50%"><img src="https://pwrdrvr.com/pwrroute/screenshots/rules.webp" alt="The Rules screen: rewrites, then rules matching URL patterns to Chrome, Firefox and Arc profiles, with the rule editor open."><br><sub><b>Rules.</b> Rewrites run first, then the first matching rule opens the link.</sub></td>
+<td width="50%"><img src="https://pwrdrvr.com/pwrroute/screenshots/test-link.webp" alt="Test a link: an x.com link from Slack is rewritten, loses its tracking parameter, and opens in Firefox."><br><sub><b>Test a link.</b> Every rewrite and rule a link passes, and where it opens.</sub></td>
 </tr>
 <tr>
-<td><img src="site/assets/screenshots/add-rule.webp" alt="Adding a rule for a link from Activity, with pattern suggestions from narrowest to the whole domain."><br><sub><b>Make a rule from a link.</b> Suggested patterns, narrowest first, and what else each would catch.</sub></td>
-<td><img src="site/assets/screenshots/activity.webp" alt="Activity: recent links with the app they came from, the rule that decided, the browser they opened in and how long it took."><br><sub><b>Activity.</b> Recent links with their trace, kept in memory.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/add-rule.webp" alt="Adding a rule for a link from Activity, with pattern suggestions from narrowest to the whole domain."><br><sub><b>Make a rule from a link.</b> Suggested patterns, narrowest first, and what else each would catch.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/activity.webp" alt="Activity: recent links with the app they came from, the rule that decided, the browser they opened in and how long it took."><br><sub><b>Activity.</b> Recent links with their trace, kept in memory.</sub></td>
 </tr>
 <tr>
-<td><img src="site/assets/screenshots/finicky-import.webp" alt="Importing a Finicky config into visual rules, with the rules that stay JavaScript marked."><br><sub><b>Finicky import.</b> Visual rules from your config, and what stays in code.</sub></td>
-<td><img src="site/assets/screenshots/local-agents.webp" alt="Settings › Local agents: the MCP server, setup commands for Claude Code and Codex, and approved agents."><br><sub><b>Local agents.</b> An MCP server, with approval and roles.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/finicky-import.webp" alt="Importing a Finicky config into visual rules, with the rules that stay JavaScript marked."><br><sub><b>Finicky import.</b> Visual rules from your config, and what stays in code.</sub></td>
+<td><img src="https://pwrdrvr.com/pwrroute/screenshots/local-agents.webp" alt="Settings › Local agents: the MCP server, setup commands for Claude Code and Codex, and approved agents."><br><sub><b>Local agents.</b> An MCP server, with approval and roles.</sub></td>
 </tr>
 </table>
 
 <p align="center">
-<img src="site/assets/screenshots/tray-send-next.webp" alt="The tray sending the next 3 links to Microsoft Edge · Work." width="260">
-<img src="site/assets/screenshots/tray-hold-next.webp" alt="The tray holding the next link unopened." width="260">
-<img src="site/assets/screenshots/tray-quick-rule.webp" alt="The tray's recent links with a + Rule button." width="260">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-send-next.webp" alt="The tray sending the next 3 links to Microsoft Edge · Work." width="260">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-hold-next.webp" alt="The tray holding the next link unopened." width="260">
+<img src="https://pwrdrvr.com/pwrroute/screenshots/tray-quick-rule.webp" alt="The tray's recent links with a + Rule button." width="260">
 <br><sub><b>The tray.</b> Send or hold the next few links, then your rules take over again; or make a rule from a recent link.</sub>
 </p>
 

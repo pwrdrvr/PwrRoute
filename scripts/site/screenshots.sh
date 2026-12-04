@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Regenerates the website's and README's screenshots (site/assets/screenshots)
-# and the social card (site/assets/social/og-card.png) from the `screens`
-# example's fixture data: contrived, never this machine's links.
+# Regenerates PwrRoute's product-page screenshots and social card from the
+# `screens` example's fixture data: contrived, never this machine's links.
+# The pages live in the pwrdrvr.github.io repo (pwrdrvr.com/pwrroute/), not
+# here, so the images never enter this repo's history; this README shows them
+# from there.
 #
-#   bash scripts/site/screenshots.sh
+#   bash scripts/site/screenshots.sh ~/pwrdrvr/pwrdrvr.github.io/public/pwrroute
 #
-# macOS only (the headless renderer is Metal). Needs ImageMagick (`magick`),
-# libwebp (`cwebp`) and Google Chrome. `--app-icons` draws the browsers' own
-# icons from what this Mac has installed, so install Chrome, Edge, Firefox,
-# Safari and Slack first or those rows keep their letter badges.
+# Writes OUT/screenshots/*.webp and OUT/og-card.png. macOS only (the headless
+# renderer is Metal). Needs ImageMagick (`magick`), libwebp (`cwebp`) and
+# Google Chrome. `--app-icons` draws the browsers' own icons from what this Mac
+# has installed, so install Chrome, Edge, Firefox, Safari and Slack first or
+# those rows keep their letter badges.
 set -euo pipefail
 
+[[ $# -eq 1 ]] || { echo "usage: $0 OUT_DIR (pwrdrvr.github.io/public/pwrroute)" >&2; exit 2; }
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-out="$repo/site/assets/screenshots"
+dest="$(mkdir -p "$1" && cd "$1" && pwd)"
+out="$dest/screenshots"
+mkdir -p "$out"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -73,10 +79,12 @@ magick -size 2840x2000 xc:none "$work/win-sh.png" -geometry +0+0 -composite \
   "$work/tray-sh.png" -geometry +2080+640 -composite -trim +repage "$work/hero.png"
 cwebp -quiet -q 84 -m 6 -alpha_q 100 "$work/hero.png" -o "$out/hero.webp"
 
-# The social card, from its HTML source (it reads hero.webp).
-src="$repo/site/assets/social/src"
+# The social card, from its HTML source beside copies of what it shows.
+mkdir -p "$work/card"
+cp "$repo/scripts/site/og-card.html" "$out/hero.webp" "$work/card/"
+cp "$repo/packaging/icon/PwrRoute.svg" "$work/card/favicon.svg"
 "$chrome" --headless=new --hide-scrollbars --virtual-time-budget=4000 --window-size=1200,630 \
-  --screenshot="$repo/site/assets/social/og-card.png" "file://$src/og-card.html" 2>/dev/null
+  --screenshot="$dest/og-card.png" "file://$work/card/og-card.html" 2>/dev/null
 
-echo "Wrote $(ls "$out" | wc -l | tr -d ' ') screenshots to site/assets/screenshots and the social card."
-echo "Look at each one before committing: the fixtures change with the app."
+echo "Wrote $(ls "$out" | wc -l | tr -d ' ') screenshots to $out and $dest/og-card.png."
+echo "Look at each one before committing there: the fixtures change with the app."

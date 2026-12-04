@@ -195,8 +195,6 @@ jobs:
                 path.startsWith("docs/") ||
                 // The Claude Design mirror: nothing builds, embeds or tests it.
                 path.startsWith("design/") ||
-                // The marketing site: pages.yml builds and checks it.
-                path.startsWith("site/") ||
                 path.startsWith(".agents/skills/") ||
                 path.startsWith(".github/ISSUE_TEMPLATE/") ||
                 path.startsWith(".github/PULL_REQUEST_TEMPLATE/") ||
