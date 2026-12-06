@@ -104,6 +104,16 @@ Linux checks verify Linux behavior only; macOS and Windows behavior needs
 native verification. Follow `e2e/AGENTS.md` for Desktop E2E prerequisites and
 the default-browser registration restrictions.
 
+Use PwrAgent CPU Reservations when available before substantial local work,
+such as full test suites, heavy builds, or packaging. Discover the local CPU
+pool with `resource_checkout_discover`, cap job parallelism to the pool's
+capacity, and request explicit units matching the capped worker count. Wait
+for the grant before starting and release it when the job exits, including on
+failure. In Code Mode, use `resource_checkout_acquire` and pass its returned
+`releaseAction` to `resource_checkout_action` in `finally`. Run routine work
+directly. If the checkout tools or pool are unavailable, use conservative
+worker limits for substantial local work.
+
 The [Sandboxer verification process](.agents/skills/sandboxer-verification/SKILL.md)
 and its helpers are **dormant pending a replacement provider**. Preserve the
 procedure and historical results as reference; do not automatically route
