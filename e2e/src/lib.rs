@@ -196,6 +196,8 @@ impl Harness {
 /// How to launch the app.
 #[derive(Debug, Clone)]
 pub struct Launch {
+    /// Open the macOS menu bar dropdown after the main window appears.
+    pub open_tray: bool,
     /// Links on the command line, as a ProgID or `.desktop` launch passes them.
     pub links: Vec<String>,
     /// Keep the router's lock and socket in the test's temp directory. Off
@@ -215,6 +217,7 @@ pub struct Launch {
 impl Default for Launch {
     fn default() -> Self {
         Self {
+            open_tray: false,
             links: Vec::new(),
             isolated: true,
             config: None,
@@ -337,6 +340,9 @@ impl App {
         }
         let log_file = fs::File::create(harness.artifacts.join("app.log"))?;
         let mut command = Command::new(&harness.executable);
+        if launch.open_tray {
+            command.env("PWRROUTE_TRAY_OPEN", "1");
+        }
         command
             .args(router_args(launch.config.as_deref()))
             .args(&launch.links)
