@@ -6615,10 +6615,14 @@ fn a_help_window_chosen_from_itself_stays_one_window(cx: &mut TestAppContext) {
     doc.update(|window, _| window.activate_window());
     doc.run_until_parked();
     draw(doc);
-    // Linux: no menu bar in a secondary window, and the desktop's own
-    // caption buttons.
+    // Linux CSD: no menu bar in a secondary window, and GNOME caption buttons
+    // on the right instead of a native OS title bar.
     assert!(doc.debug_bounds("menu-title-help").is_none());
-    assert!(doc.debug_bounds("caption-close").is_none());
+    assert!(doc.debug_bounds("caption-close").is_some());
+    assert!(
+        doc.debug_bounds(crate::chrome::WINDOW_BORDER_ID).is_some(),
+        "Linux CSD secondary window should draw the 1px window hairline"
+    );
     doc.dispatch_action(crate::help::OpenChangelog);
     doc.run_until_parked();
     let docs = cx.update(|cx| {
@@ -6642,6 +6646,283 @@ fn the_alt_that_brings_a_window_forward_is_not_the_users(cx: &mut TestAppContext
         .advance_clock(crate::menu_bar::FAKE_ALT_WINDOW);
     keys(cx, "alt");
     assert_eq!(bar_state(&view, cx).title, Some(0));
+}
+
+/// Every titled window in PwrRoute draws consistent custom window chrome on
+/// Linux (GNOME CSD captions + 1px hairline), Windows (46×40 captions, no
+/// Linux border), and macOS (no painted captions or Linux border), even at
+/// each window's narrow `minWidth`, with long titles, and in startup/error
+/// states.
+#[gpui_kit::test]
+fn every_titled_window_draws_consistent_chrome_at_min_width(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::assets::load_fonts(cx));
+
+    let assert_window_chrome = |vcx: &mut VisualTestContext,
+                                label: &str,
+                                chrome: crate::chrome::Chrome,
+                                min_w: f32,
+                                min_h: f32,
+                                expect_maximize: bool| {
+        vcx.update(|window, _| window.resize(gpui_kit::size(px(min_w), px(min_h))));
+        draw(vcx);
+        let viewport = vcx.update(|window, _| window.viewport_size());
+        match chrome {
+            crate::chrome::Chrome::Mac => {
+                assert!(
+                    vcx.debug_bounds("caption-close").is_none(),
+                    "{label} on macOS must not paint caption-close"
+                );
+                assert!(
+                    vcx.debug_bounds(crate::chrome::WINDOW_BORDER_ID).is_none(),
+                    "{label} on macOS must not paint Linux window border"
+                );
+            }
+            crate::chrome::Chrome::Windows => {
+                let close = vcx
+                    .debug_bounds("caption-close")
+                    .unwrap_or_else(|| panic!("{label} on Windows missing caption-close"));
+                assert_eq!(close.right(), viewport.width, "{label} Windows close right");
+                assert_eq!(
+                    close.size.width,
+                    px(crate::chrome::CAPTION_WIDTH),
+                    "{label} Windows close width"
+                );
+                assert_eq!(
+                    vcx.debug_bounds("caption-maximize").is_some(),
+                    expect_maximize,
+                    "{label} Windows maximize visibility"
+                );
+                assert!(
+                    vcx.debug_bounds(crate::chrome::WINDOW_BORDER_ID).is_none(),
+                    "{label} on Windows must not paint Linux window border"
+                );
+            }
+            crate::chrome::Chrome::Linux => {
+                let close = vcx
+                    .debug_bounds("caption-close")
+                    .unwrap_or_else(|| panic!("{label} on Linux CSD missing caption-close"));
+                assert!(
+                    close.left() >= px(0.0) && close.right() <= viewport.width,
+                    "{label} Linux close clipped: {close:?} in {viewport:?}"
+                );
+                assert_eq!(
+                    close.size.width,
+                    px(crate::chrome::LINUX_CAPTION_SIZE),
+                    "{label} Linux close squished"
+                );
+                assert_eq!(
+                    close.size.height,
+                    px(crate::chrome::LINUX_CAPTION_SIZE),
+                    "{label} Linux close height"
+                );
+                assert!(
+                    close.top() >= gpui_kit::px(crate::chrome::RESIZE_EDGE_BAND),
+                    "{label} Linux close overlaps top resize band: {close:?}"
+                );
+                assert!(
+                    close.bottom() <= px(crate::chrome::STRIP_HEIGHT),
+                    "{label} Linux close exceeds strip: {close:?}"
+                );
+                assert_eq!(
+                    vcx.debug_bounds("caption-maximize").is_some(),
+                    expect_maximize,
+                    "{label} Linux maximize visibility"
+                );
+                assert!(
+                    vcx.debug_bounds(crate::chrome::WINDOW_BORDER_ID).is_some(),
+                    "{label} on Linux CSD must paint 1px window hairline"
+                );
+            }
+        }
+    };
+
+    for chrome in [
+        crate::chrome::Chrome::Linux,
+        crate::chrome::Chrome::Windows,
+        crate::chrome::Chrome::Mac,
+    ] {
+        cx.update(|cx| crate::app_menu::install_for(chrome, cx));
+
+        // 1. Main window
+        let (_, vcx) = open(cx);
+        assert_window_chrome(vcx, "Main", chrome, 1000.0, 600.0, true);
+
+        // 2. Settings window
+        let (_, vcx) = cx.add_window_view(|_, cx| {
+            crate::settings::SettingsWindow::new(
+                crate::settings::fixtures::model(),
+                std::rc::Rc::new(|_, _, _| {}),
+                cx,
+            )
+        });
+        assert_window_chrome(vcx, "Settings", chrome, 760.0, 520.0, true);
+
+        // 3. Help Doc windows (including longest title: Third-Party Notices)
+        for doc in [
+            crate::doc_window::Doc::Changelog,
+            crate::doc_window::Doc::License,
+            crate::doc_window::Doc::ThirdPartyNotices,
+        ] {
+            let (_, vcx) = cx.add_window_view(|_, cx| crate::doc_window::DocWindow::new(doc, cx));
+            assert_window_chrome(vcx, doc.title(), chrome, 640.0, 480.0, true);
+            if chrome != crate::chrome::Chrome::Mac {
+                let copy = vcx
+                    .debug_bounds(crate::doc_window::COPY_ID)
+                    .expect("doc Copy button");
+                let leftmost_caption = vcx
+                    .debug_bounds("caption-minimize")
+                    .or_else(|| vcx.debug_bounds("caption-close"))
+                    .expect("doc caption button");
+                assert!(
+                    copy.right() <= leftmost_caption.left(),
+                    "{} Copy button {copy:?} overlaps captions {leftmost_caption:?}",
+                    doc.title()
+                );
+            }
+        }
+
+        // 4. Logs window
+        let (_, vcx) = cx.add_window_view(|_, cx| crate::logs_window::LogsWindow::new(None, cx));
+        assert_window_chrome(vcx, "Logs", chrome, 880.0, 500.0, true);
+
+        // 5. Importer window with an extremely long file path
+        let long_path = std::path::PathBuf::from(
+            "/Users/example/extremely/long/nested/config/directory/structure/that/would/otherwise/push/controls/off/screen/.finicky.ts",
+        );
+        let import_model = crate::importer::ImportModel::failed(
+            &long_path,
+            long_path.to_string_lossy().into_owned(),
+            "syntax error".into(),
+        );
+        let (_, vcx) =
+            cx.add_window_view(|_, cx| crate::importer_view::Importer::new(import_model, cx));
+        assert_window_chrome(vcx, "Importer", chrome, 980.0, 560.0, true);
+        if chrome != crate::chrome::Chrome::Mac {
+            let stepper = vcx
+                .debug_bounds("importer-stepper")
+                .expect("importer stepper");
+            let leftmost_caption = vcx
+                .debug_bounds("caption-minimize")
+                .or_else(|| vcx.debug_bounds("caption-close"))
+                .expect("importer caption button");
+            assert!(
+                stepper.right() <= leftmost_caption.left(),
+                "Importer stepper {stepper:?} overlaps captions {leftmost_caption:?} with long path"
+            );
+        }
+
+        // 6. FirstRun window
+        let noop_hooks = crate::first_run::FirstRunHooks {
+            on_import_rules: std::rc::Rc::new(|_, reply, cx| reply(None, cx)),
+            on_fallback: std::rc::Rc::new(|_, _| Ok(())),
+            on_precedence: std::rc::Rc::new(|_, _| Ok(())),
+            on_import: std::rc::Rc::new(|_, _, _| {}),
+            on_rescan: std::rc::Rc::new(|_| Vec::new()),
+            on_open_access_settings: std::rc::Rc::new(|_| Ok(())),
+            on_reread: std::rc::Rc::new(|_| Vec::new()),
+            on_set_default_browser: std::rc::Rc::new(|_| Ok(())),
+            on_finish: std::rc::Rc::new(|_, _| {}),
+        };
+        let (_, vcx) = cx.add_window_view(|_, cx| {
+            crate::first_run::FirstRun::new(
+                crate::first_run::FirstRunModel::fixture(),
+                noop_hooks,
+                cx,
+            )
+        });
+        assert_window_chrome(vcx, "FirstRun", chrome, 680.0, 560.0, true);
+
+        // 7. Onboarding Preparing window (fixed-size via window_options, both
+        //    loading and error-fallback branches keep titlebar + close button)
+        let prep_opts = cx.update(|cx| {
+            crate::chrome::window_options(
+                crate::chrome::WindowSpec::new("Set up PwrRoute", (680.0, 320.0))
+                    .min((480.0, 260.0))
+                    .resizable(false),
+                cx,
+            )
+        });
+        let prep_handle = cx
+            .update(|cx| {
+                use gpui_kit::AppContext as _;
+                cx.open_window(prep_opts, |_, cx| {
+                    cx.new(|cx| crate::onboarding::Preparing::new(cx))
+                })
+            })
+            .expect("open Preparing");
+        let prep_vcx = &mut VisualTestContext::from_window(prep_handle.into(), cx);
+        assert_window_chrome(prep_vcx, "Preparing(loading)", chrome, 480.0, 260.0, false);
+        let _ = prep_handle.update(prep_vcx, |this, _, cx| {
+            this.failure = Some("Could not scan browsers".into());
+            cx.notify();
+        });
+        assert_window_chrome(prep_vcx, "Preparing(error)", chrome, 480.0, 260.0, false);
+        assert!(
+            prep_vcx.debug_bounds("setup-retry-scan").is_some(),
+            "Preparing error fallback must render Try again button"
+        );
+    }
+}
+
+/// Clicking the Linux CSD Close caption button closes secondary windows and
+/// honors the main window's unsaved-draft leave prompt before closing.
+#[gpui_kit::test]
+fn linux_caption_close_button_guards_unsaved_draft_and_closes_windows(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::app_menu::install_for(crate::chrome::Chrome::Linux, cx));
+    cx.update(|cx| crate::assets::load_fonts(cx));
+
+    // Secondary window closes immediately on caption-close click.
+    let (_, doc) = cx.add_window_view(|_, cx| {
+        crate::doc_window::DocWindow::new(crate::doc_window::Doc::License, cx)
+    });
+    let doc_handle = doc.update(|window, _| window.window_handle());
+    draw(doc);
+    let doc_close = doc
+        .debug_bounds("caption-close")
+        .expect("doc caption-close");
+    doc.simulate_click(doc_close.center(), Modifiers::default());
+    doc.run_until_parked();
+    assert!(
+        !cx.update(|cx| cx.windows().contains(&doc_handle)),
+        "clicking Linux caption-close must close secondary window"
+    );
+
+    // Main window with an unsaved draft asks before closing instead of
+    // dropping edits silently.
+    let (main_view, main) = open(cx);
+    let main_handle = main.update(|window, _| window.window_handle());
+    main_view.update_in(main, |app, window, cx| {
+        app.navigate(Screen::Rules, window, cx);
+        app.add_blank_handler(window, cx);
+    });
+    draw(main);
+    assert!(main_view.read_with(main, |app, _| app.store.draft_changed()));
+    click(main, "caption-close");
+    main.run_until_parked();
+    draw(main);
+    assert!(
+        main.read(|cx| cx.windows().contains(&main_handle)),
+        "main window must stay open to ask about unsaved draft"
+    );
+    assert!(
+        main_view.read_with(main, |app, _| app.leave_question().is_some()),
+        "caption-close on dirty main window must show leave prompt"
+    );
+
+    // Discarding and clicking caption-close closes cleanly.
+    main_view.update_in(main, |app, window, cx| {
+        app.discard_draft(window, cx);
+    });
+    draw(main);
+    let main_close = main
+        .debug_bounds("caption-close")
+        .expect("main caption-close");
+    main.simulate_click(main_close.center(), Modifiers::default());
+    main.run_until_parked();
+    assert!(
+        !cx.update(|cx| cx.windows().contains(&main_handle)),
+        "clean main window must close on Linux caption-close"
+    );
 }
 
 /// Alt held for a click is not a lone Alt: releasing it leaves the bar at

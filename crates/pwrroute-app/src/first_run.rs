@@ -25,11 +25,11 @@ use std::time::Duration;
 use crate::theme::px;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context,
-    DisplayId, Div, Entity, FocusHandle, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Render, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, anchored, canvas, deferred, div, point,
+    Animation, AnimationExt as _, App, AppContext as _, BoxShadow, ClickEvent, Context, DisplayId,
+    Div, Entity, FocusHandle, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Render, Rgba, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, WindowHandle, anchored,
+    canvas, deferred, div, point,
 };
 use pwrroute_engine::Precedence;
 use serde::{Deserialize, Serialize};
@@ -1164,30 +1164,13 @@ pub fn open(
     hooks: FirstRunHooks,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<FirstRun>> {
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = Bounds::centered(
-        display,
-        crate::zoom::window_size(display, WINDOW_SIZE, cx),
+    let options = crate::chrome::window_options(
+        crate::chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE).min((WINDOW_SIZE.0, 560.0)),
         cx,
     );
-    let window = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(TitlebarOptions {
-                title: Some("PwrRoute".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(crate::TRAFFIC_LIGHTS.0),
-                    px(crate::TRAFFIC_LIGHTS.1),
-                )),
-            }),
-            app_id: Some("pwrroute".to_owned()),
-            window_min_size: Some(crate::zoom::min_size(display, (WINDOW_SIZE.0, 560.0), cx)),
-            ..Default::default()
-        },
-        |_, cx| cx.new(|cx| FirstRun::new(model, hooks, cx)),
-    )?;
+    let window = cx.open_window(options, |_, cx| {
+        cx.new(|cx| FirstRun::new(model, hooks, cx))
+    })?;
     window.update(cx, |this, window, cx| window.focus(&this.focus, cx))?;
     cx.activate(true);
     Ok(window)
@@ -1596,7 +1579,7 @@ impl Render for FirstRun {
             });
             div().flex().flex_col().gap(px(10.0)).children(numbered)
         };
-        div()
+        let root = div()
             .id(ROOT_ID)
             .role(gpui_kit::Role::Pane)
             .aria_label("Set up PwrRoute")
@@ -1639,7 +1622,8 @@ impl Render for FirstRun {
                             .child(body)
                             .child(footer(model, cx)),
                     ),
-            )
+            );
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 

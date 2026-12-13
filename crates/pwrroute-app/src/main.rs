@@ -87,10 +87,7 @@ use std::{
     time::Instant,
 };
 
-use gpui_kit::{
-    App, AppContext as _, Bounds, DisplayId, Global, QuitMode, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px,
-};
+use gpui_kit::{App, AppContext as _, DisplayId, Global, QuitMode};
 
 use crate::{
     app::PwrRoute,
@@ -100,10 +97,6 @@ use crate::{
 
 /// The window's default size: the design's 1240px width.
 const WINDOW_SIZE: (f32, f32) = (1240.0, 820.0);
-
-/// Where AppKit puts the close button, from the window's top-left. The family
-/// spec: 16px in, centered in the 40px strip.
-const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 13.0);
 
 /// Keeps the router alive for the life of the app.
 struct ResidentRouter(#[allow(dead_code, reason = "held for its Drop")] Resident);
@@ -474,34 +467,24 @@ pub(crate) fn show_main_window_on(display: Option<DisplayId>, cx: &mut App) {
         cx.activate(true);
         return;
     }
-    let display = display.or_else(|| placement::display_for_new_window(cx));
-    let bounds = Bounds::centered(display, zoom::window_size(display, WINDOW_SIZE, cx), cx);
+    let options = chrome::window_options(
+        chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE)
+            .min((1000.0, 600.0))
+            .display(display),
+        cx,
+    );
     let window = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: display,
-                titlebar: Some(TitlebarOptions {
-                    title: Some("PwrRoute".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
-                }),
-                app_id: Some("pwrroute".to_owned()),
-                window_min_size: Some(zoom::min_size(display, (1000.0, 600.0), cx)),
-                ..Default::default()
-            },
-            |window, cx| {
-                e2e::startup("window");
-                // The strip's default-browser chip follows the OS's answer,
-                // and the theme its appearance.
-                default_browser::watch(window, cx);
-                appearance::watch(window);
-                let view = cx.new(PwrRoute::new);
-                // And the Rules screen follows rules.json.
-                view.update(cx, |this, cx| this.watch_activation(window, cx));
-                view
-            },
-        )
+        .open_window(options, |window, cx| {
+            e2e::startup("window");
+            // The strip's default-browser chip follows the OS's answer,
+            // and the theme its appearance.
+            default_browser::watch(window, cx);
+            appearance::watch(window);
+            let view = cx.new(PwrRoute::new);
+            // And the Rules screen follows rules.json.
+            view.update(cx, |this, cx| this.watch_activation(window, cx));
+            view
+        })
         .expect("open the PwrRoute window");
     e2e::startup("opened");
     // The window owns the keyboard from the first frame: Overview's Esc,

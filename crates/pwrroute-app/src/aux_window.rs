@@ -2,18 +2,14 @@
 //! kind (a second open brings it forward), and the title strip with its
 //! "Help › …" crumb (the family's auxiliary title bar).
 
-use crate::theme::px;
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Div, Entity, ParentElement as _, Render, Styled as _,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, point,
+    App, AppContext as _, Context, Div, Entity, ParentElement as _, Render, Styled as _, Window,
+    WindowHandle,
 };
 
+use crate::chrome::{self, WindowSpec};
 use crate::menu_bar::MenuBar;
 use crate::theme::{self, text};
-
-/// Where AppKit puts the traffic lights: the family's (16, 13), as the main
-/// and Settings windows.
-const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 13.0);
 
 /// A window's title, size and least size.
 pub struct Frame {
@@ -44,27 +40,9 @@ pub fn open<V: Render + 'static>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V,
 ) -> Option<WindowHandle<V>> {
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = Bounds::centered(
-        display,
-        crate::zoom::window_size(display, frame.size, cx),
-        cx,
-    );
-    let handle = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(TitlebarOptions {
-                title: Some(frame.title.into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
-            }),
-            app_id: Some("pwrroute".to_owned()),
-            window_min_size: Some(crate::zoom::min_size(display, frame.min, cx)),
-            ..Default::default()
-        },
-        |window, cx| cx.new(|cx| build(window, cx)),
-    );
+    let options =
+        chrome::window_options(WindowSpec::new(frame.title, frame.size).min(frame.min), cx);
+    let handle = cx.open_window(options, |window, cx| cx.new(|cx| build(window, cx)));
     match handle {
         Ok(handle) => {
             cx.activate(true);

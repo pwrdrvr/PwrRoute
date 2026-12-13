@@ -4,9 +4,12 @@
 use crate::theme::px;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Global, HighlightStyle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledText, Window, WindowControlArea, div, svg,
+    AnyElement, App, BorrowAppContext as _, Bounds, Context, CursorStyle, Decorations, DisplayId,
+    Div, Entity, Global, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement as _, ResizeEdge, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Tiling, TitlebarOptions, Window,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowId, WindowKind, WindowOptions,
+    deferred, div, point, svg,
 };
 
 use crate::app::{PwrRoute, Screen};
@@ -36,6 +39,10 @@ pub const BUILD_COMMIT_ID: &str = "build-commit";
 /// last two folders: the rail's 160px less the glyph, in Geist Mono 10.5.
 const CHECKOUT_FITS: usize = 22;
 
+/// Where AppKit puts the close button, from the window's top-left. The family
+/// spec: 16px in, centered in the 40px strip (unzoomed screen points).
+pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 13.0);
+
 /// Where the brand starts on macOS, after the traffic lights. The family
 /// spec.
 pub const MAC_BRAND_X: f32 = 96.0;
@@ -50,7 +57,37 @@ pub const CAPTION_WIDTH: f32 = 46.0;
 
 /// What the strip reserves for them on the right (design 1a's
 /// `padding-right: 150px`): the buttons and a gap before the last chip.
+#[cfg(test)]
 pub const CAPTIONS_RESERVE: f32 = 150.0;
+
+/// The Linux GNOME caption buttons (design 1b): 24px circles, 6px apart,
+/// 16px from the right edge.
+pub const LINUX_CAPTION_SIZE: f32 = 24.0;
+pub const LINUX_CAPTION_GAP: f32 = 6.0;
+pub const LINUX_CAPTION_INSET: f32 = 16.0;
+
+/// What the strip reserves on the right for three Linux GNOME caption
+/// buttons (`16 + 3*24 + 2*6 + 12`).
+#[cfg(test)]
+pub const LINUX_CAPTIONS_RESERVE: f32 = 112.0;
+
+/// Resize hit-band thickness along unmaximized Linux CSD window edges and
+/// corners (screen points, unzoomed so 200% zoom never eats controls).
+pub const RESIZE_EDGE_BAND: f32 = 4.0;
+pub const RESIZE_CORNER_SIZE: f32 = 8.0;
+
+/// Minimum pointer travel (in screen points) after a left-button press in a
+/// Linux CSD title strip before handing the drag to the compositor, so slight
+/// touchpad jitter during click 1 does not swallow double-click zoom.
+pub const STRIP_DRAG_THRESHOLD: f32 = 4.0;
+
+/// Deferred draw priority for the Linux CSD window edge hairline and resize
+/// handles so they always paint and hit-test above priority-0 deferred caption
+/// buttons, popovers, and modal scrims.
+const FRAME_OVERLAY_PRIORITY: usize = 10;
+
+/// The debug selector for the Linux CSD 1px window edge hairline.
+pub const WINDOW_BORDER_ID: &str = "window-frame-border";
 
 /// Whose window chrome the strip draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +97,11 @@ pub enum Chrome {
     /// The strip draws the menu bar and the caption buttons, and is the
     /// window's drag area: GPUI hides Windows' own title bar.
     Windows,
-    /// The strip draws the menu bar; the desktop draws the title bar and
-    /// its buttons (GPUI asks for server-side decorations).
+    /// The strip draws the menu bar; with client-side decorations (Wayland
+    /// and composited X11) it draws GNOME's circular caption buttons, drag
+    /// handling, resize edges and the 1px window hairline (design 1b). When
+    /// the compositor falls back to server-side decorations (e.g. non-
+    /// composited X11), duplicate caption buttons and borders are omitted.
     Linux,
 }
 
@@ -102,15 +142,32 @@ impl Chrome {
     }
 }
 
-/// The chrome `app_menu::install_for` was given, when it differs from the
-/// host's.
+/// The chrome `app_menu::install_for` explicitly installed (tests and the
+/// `screens` example). When absent, `Chrome::host()` and the real platform
+/// window's `window_decorations()` govern.
 struct ChromeOverride(Chrome);
 
 impl Global for ChromeOverride {}
 
-/// Draw `chrome`'s strip in every window from now on.
+/// Draw `chrome`'s strip in every window from now on (forcing client-side
+/// chrome for `Chrome::Linux` so tests and screenshots work identically on
+/// every OS).
+#[allow(dead_code, reason = "used by window tests and the screens example")]
 pub fn set(chrome: Chrome, cx: &mut App) {
     cx.set_global(ChromeOverride(chrome));
+}
+
+/// Clear any test/preview override so the host OS and real window
+/// decorations govern.
+pub fn clear_override(cx: &mut App) {
+    if cx.has_global::<ChromeOverride>() {
+        cx.remove_global::<ChromeOverride>();
+    }
+}
+
+/// Whether `chrome::set` explicitly overrode the chrome for tests/previews.
+fn is_overridden(cx: &App) -> bool {
+    cx.has_global::<ChromeOverride>()
 }
 
 /// A ⌘ shortcut as the window's chrome writes it: `mac` ("⌘S") on macOS,
@@ -126,6 +183,450 @@ pub fn secondary_key(cx: &App, mac: &'static str, other: &'static str) -> &'stat
 pub fn current(cx: &App) -> Chrome {
     cx.try_global::<ChromeOverride>()
         .map_or_else(Chrome::host, |chrome| chrome.0)
+}
+
+/// Specification for any titled PwrRoute window. Every titled window opens
+/// through [`window_options`] so macOS transparent titlebars, Windows custom
+/// chrome, and Linux client-side decorations stay consistent across the app.
+pub struct WindowSpec {
+    pub title: SharedString,
+    pub size: (f32, f32),
+    pub min: Option<(f32, f32)>,
+    pub display: Option<DisplayId>,
+    pub kind: WindowKind,
+    pub focus: bool,
+    pub is_resizable: bool,
+    pub is_minimizable: bool,
+}
+
+impl WindowSpec {
+    pub fn new(title: impl Into<SharedString>, size: (f32, f32)) -> Self {
+        Self {
+            title: title.into(),
+            size,
+            min: None,
+            display: None,
+            kind: WindowKind::Normal,
+            focus: true,
+            is_resizable: true,
+            is_minimizable: true,
+        }
+    }
+
+    pub fn min(mut self, min: (f32, f32)) -> Self {
+        self.min = Some(min);
+        self
+    }
+
+    pub fn display(mut self, display: Option<DisplayId>) -> Self {
+        self.display = display;
+        self
+    }
+
+    pub fn kind(mut self, kind: WindowKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn focus(mut self, focus: bool) -> Self {
+        self.focus = focus;
+        self
+    }
+
+    pub fn resizable(mut self, is_resizable: bool) -> Self {
+        self.is_resizable = is_resizable;
+        self
+    }
+
+    #[allow(dead_code, reason = "builder completeness for future fixed dialogs")]
+    pub fn minimizable(mut self, is_minimizable: bool) -> Self {
+        self.is_minimizable = is_minimizable;
+        self
+    }
+}
+
+/// Builds GPUI [`WindowOptions`] for any titled PwrRoute window: centered on
+/// `spec.display` (or [`crate::placement::display_for_new_window`]), transparent
+/// titlebar with the family's macOS traffic-light position (in unzoomed screen
+/// points), `WindowDecorations::Client` so Linux Wayland and composited X11
+/// use PwrRoute's frameless GNOME strip instead of double title bars, and
+/// `app_id: "pwrroute"`.
+pub fn window_options(spec: WindowSpec, cx: &mut App) -> WindowOptions {
+    let display = spec
+        .display
+        .or_else(|| crate::placement::display_for_new_window(cx));
+    let bounds = Bounds::centered(
+        display,
+        crate::zoom::window_size(display, spec.size, cx),
+        cx,
+    );
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: display,
+        titlebar: Some(TitlebarOptions {
+            title: Some(spec.title),
+            appears_transparent: true,
+            traffic_light_position: Some(point(
+                gpui_kit::px(TRAFFIC_LIGHTS.0),
+                gpui_kit::px(TRAFFIC_LIGHTS.1),
+            )),
+        }),
+        window_decorations: Some(WindowDecorations::Client),
+        app_id: Some("pwrroute".to_owned()),
+        window_min_size: spec.min.map(|min| crate::zoom::min_size(display, min, cx)),
+        kind: spec.kind,
+        focus: spec.focus,
+        is_resizable: spec.is_resizable,
+        is_minimizable: spec.is_minimizable,
+        ..Default::default()
+    }
+}
+
+/// Which caption buttons the strip draws on the right edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionStyle {
+    /// macOS (AppKit traffic lights) or Linux with server-side decorations.
+    None,
+    /// Windows 11 46×40 edge-to-edge caption buttons with `WindowControlArea`.
+    Windows,
+    /// Linux client-side decorations: GNOME 24px circular buttons, 6px gap.
+    Linux,
+}
+
+/// Inputs that govern which caption buttons and right-edge reserve to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptionSpec {
+    pub style: CaptionStyle,
+    pub is_minimizable: bool,
+    pub is_resizable: bool,
+    pub is_maximized: bool,
+    pub platform_minimize: bool,
+    pub platform_maximize: bool,
+}
+
+/// Resolved caption button visibility, glyph choice and strip right reserve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaptionLayout {
+    pub style: CaptionStyle,
+    pub show_minimize: bool,
+    pub show_maximize: bool,
+    pub show_close: bool,
+    pub restore_glyph: bool,
+    /// Strip right padding in CSS px so content stays clear of the buttons.
+    pub right_reserve: f32,
+}
+
+impl CaptionLayout {
+    pub fn has_captions(self) -> bool {
+        self.style != CaptionStyle::None
+    }
+
+    #[cfg(test)]
+    pub fn button_count(self) -> usize {
+        usize::from(self.show_minimize)
+            + usize::from(self.show_maximize)
+            + usize::from(self.show_close)
+    }
+}
+
+/// Decides whether client-side Linux chrome applies: always under a Linux
+/// test/preview override, otherwise only when the platform granted
+/// `Decorations::Client`.
+pub fn client_tiling(
+    chrome: Chrome,
+    overridden: bool,
+    decorations: Decorations,
+    is_maximized: bool,
+) -> Option<Tiling> {
+    if chrome != Chrome::Linux {
+        return None;
+    }
+    if overridden {
+        return Some(if is_maximized {
+            Tiling::tiled()
+        } else {
+            Tiling::default()
+        });
+    }
+    match decorations {
+        Decorations::Client { tiling } => Some(tiling),
+        Decorations::Server => None,
+    }
+}
+
+/// Which caption style a window renders for `(chrome, overridden, decorations)`.
+pub fn caption_style_for(
+    chrome: Chrome,
+    overridden: bool,
+    decorations: Decorations,
+) -> CaptionStyle {
+    match chrome {
+        Chrome::Mac => CaptionStyle::None,
+        Chrome::Windows => CaptionStyle::Windows,
+        Chrome::Linux => {
+            if overridden || matches!(decorations, Decorations::Client { .. }) {
+                CaptionStyle::Linux
+            } else {
+                CaptionStyle::None
+            }
+        }
+    }
+}
+
+/// Pure caption layout model: determines button presence, restore glyph and
+/// strip right-padding reserve.
+pub fn caption_layout(spec: CaptionSpec) -> CaptionLayout {
+    match spec.style {
+        CaptionStyle::None => CaptionLayout {
+            style: CaptionStyle::None,
+            show_minimize: false,
+            show_maximize: false,
+            show_close: false,
+            restore_glyph: false,
+            right_reserve: 16.0,
+        },
+        CaptionStyle::Windows => {
+            let show_minimize = spec.is_minimizable;
+            // Windows GPUI ignores WindowControlArea::Max when !is_resizable
+            // (treating it as HTCAPTION), so omit the button on fixed windows.
+            let show_maximize = spec.is_resizable;
+            let show_close = true;
+            let count = usize::from(show_minimize) + usize::from(show_maximize) + 1;
+            CaptionLayout {
+                style: CaptionStyle::Windows,
+                show_minimize,
+                show_maximize,
+                show_close,
+                restore_glyph: spec.is_maximized,
+                right_reserve: count as f32 * CAPTION_WIDTH + 12.0,
+            }
+        }
+        CaptionStyle::Linux => {
+            let show_minimize = spec.is_minimizable && spec.platform_minimize;
+            // Allow unmaximizing even on a non-resizable window if externally
+            // maximized, provided the compositor supports maximize/unmaximize.
+            let show_maximize = (spec.is_resizable || spec.is_maximized) && spec.platform_maximize;
+            let show_close = true;
+            let count = usize::from(show_minimize) + usize::from(show_maximize) + 1;
+            let buttons_w = count as f32 * LINUX_CAPTION_SIZE
+                + count.saturating_sub(1) as f32 * LINUX_CAPTION_GAP;
+            CaptionLayout {
+                style: CaptionStyle::Linux,
+                show_minimize,
+                show_maximize,
+                show_close,
+                restore_glyph: spec.is_maximized,
+                right_reserve: LINUX_CAPTION_INSET + buttons_w + 12.0,
+            }
+        }
+    }
+}
+
+fn caption_layout_for(window: &Window, cx: &App) -> CaptionLayout {
+    let chrome = current(cx);
+    let style = caption_style_for(chrome, is_overridden(cx), window.window_decorations());
+    let controls = window.window_controls();
+    caption_layout(CaptionSpec {
+        style,
+        is_minimizable: window.is_minimizable(),
+        is_resizable: window.is_resizable(),
+        is_maximized: window.is_maximized(),
+        platform_minimize: controls.minimize,
+        platform_maximize: controls.maximize,
+    })
+}
+
+/// Which sides of a Linux CSD window draw the 1px `--border-strong` hairline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameEdges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl FrameEdges {
+    pub fn any(self) -> bool {
+        self.top || self.bottom || self.left || self.right
+    }
+}
+
+/// Pure border model: 1px `--border-strong` on every non-tiled side of an
+/// unmaximized Linux CSD window; none when maximized or under server chrome.
+pub fn frame_edges(
+    chrome: Chrome,
+    overridden: bool,
+    decorations: Decorations,
+    is_maximized: bool,
+) -> FrameEdges {
+    let Some(tiling) = client_tiling(chrome, overridden, decorations, is_maximized) else {
+        return FrameEdges::default();
+    };
+    if is_maximized {
+        return FrameEdges::default();
+    }
+    FrameEdges {
+        top: !tiling.top,
+        bottom: !tiling.bottom,
+        left: !tiling.left,
+        right: !tiling.right,
+    }
+}
+
+/// Pure resize-handle model: non-tiled edges first, then corners whose two
+/// adjacent edges are both non-tiled so corners win hit-testing. Empty when
+/// server-decorated, non-resizable, maximized, or tiled on all four sides.
+pub fn resize_edges(
+    chrome: Chrome,
+    overridden: bool,
+    decorations: Decorations,
+    is_resizable: bool,
+    is_maximized: bool,
+) -> Vec<ResizeEdge> {
+    if !is_resizable || is_maximized {
+        return Vec::new();
+    }
+    let Some(tiling) = client_tiling(chrome, overridden, decorations, is_maximized) else {
+        return Vec::new();
+    };
+    if tiling.top && tiling.bottom && tiling.left && tiling.right {
+        return Vec::new();
+    }
+    let mut edges = Vec::with_capacity(8);
+    if !tiling.top {
+        edges.push(ResizeEdge::Top);
+    }
+    if !tiling.bottom {
+        edges.push(ResizeEdge::Bottom);
+    }
+    if !tiling.left {
+        edges.push(ResizeEdge::Left);
+    }
+    if !tiling.right {
+        edges.push(ResizeEdge::Right);
+    }
+    if !tiling.top && !tiling.left {
+        edges.push(ResizeEdge::TopLeft);
+    }
+    if !tiling.top && !tiling.right {
+        edges.push(ResizeEdge::TopRight);
+    }
+    if !tiling.bottom && !tiling.left {
+        edges.push(ResizeEdge::BottomLeft);
+    }
+    if !tiling.bottom && !tiling.right {
+        edges.push(ResizeEdge::BottomRight);
+    }
+    edges
+}
+
+/// Pure Linux CSD title-strip mouse interaction state machine: separates
+/// single-click drag (past [`STRIP_DRAG_THRESHOLD`]) from double-click
+/// maximize/restore and prevents stuck drags after pointer release outside
+/// the strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StripInteraction {
+    pending_move: Option<(WindowId, (f32, f32))>,
+}
+
+/// Platform action triggered by [`StripInteraction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripEffect {
+    None,
+    StartMove,
+    ToggleZoom,
+    ShowMenu,
+}
+
+impl StripInteraction {
+    pub fn on_left_down(
+        &mut self,
+        window_id: WindowId,
+        position: (f32, f32),
+        click_count: usize,
+        is_resizable: bool,
+        is_maximized: bool,
+        platform_maximize: bool,
+    ) -> StripEffect {
+        if click_count >= 2 {
+            self.pending_move = None;
+            if (is_resizable || is_maximized) && platform_maximize {
+                StripEffect::ToggleZoom
+            } else {
+                StripEffect::None
+            }
+        } else if click_count == 1 {
+            self.pending_move = Some((window_id, position));
+            StripEffect::None
+        } else {
+            self.pending_move = None;
+            StripEffect::None
+        }
+    }
+
+    pub fn on_left_up(&mut self, window_id: WindowId) {
+        if self
+            .pending_move
+            .is_some_and(|(pending_id, _)| pending_id == window_id)
+        {
+            self.pending_move = None;
+        }
+    }
+
+    pub fn on_mouse_down_out(&mut self, window_id: WindowId) {
+        self.on_left_up(window_id);
+    }
+
+    pub fn on_mouse_move(
+        &mut self,
+        window_id: WindowId,
+        position: (f32, f32),
+        left_pressed: bool,
+    ) -> StripEffect {
+        let Some((pending_id, origin)) = self.pending_move else {
+            return StripEffect::None;
+        };
+        if pending_id != window_id {
+            return StripEffect::None;
+        }
+        if !left_pressed {
+            self.pending_move = None;
+            return StripEffect::None;
+        }
+        let dx = position.0 - origin.0;
+        let dy = position.1 - origin.1;
+        if dx * dx + dy * dy >= STRIP_DRAG_THRESHOLD * STRIP_DRAG_THRESHOLD {
+            self.pending_move = None;
+            return StripEffect::StartMove;
+        }
+        StripEffect::None
+    }
+
+    pub fn on_right_down(
+        &mut self,
+        window_id: WindowId,
+        window_menu_supported: bool,
+    ) -> StripEffect {
+        self.on_left_up(window_id);
+        if window_menu_supported {
+            StripEffect::ShowMenu
+        } else {
+            StripEffect::None
+        }
+    }
+}
+
+/// Process-wide pending single-pointer drag state for Linux CSD title strips.
+#[derive(Default)]
+struct StripDrag(StripInteraction);
+
+impl Global for StripDrag {}
+
+fn update_strip_drag<R>(cx: &mut App, f: impl FnOnce(&mut StripInteraction) -> R) -> R {
+    if !cx.has_global::<StripDrag>() {
+        cx.set_global(StripDrag::default());
+    }
+    cx.update_global::<StripDrag, _>(|drag, _| f(&mut drag.0))
 }
 
 /// The strip's fill. The 1px bottom border makes the strip 41px in all.
@@ -379,7 +880,7 @@ const MAC_REGIONS: &[&str] = &[
     "titleStrip.chip1",
     "titleStrip.chip2",
 ];
-const LINUX_REGIONS: &[&str] = &[
+const LINUX_SSD_REGIONS: &[&str] = &[
     "titleStrip.brand",
     "titleStrip.menuBar",
     "titleStrip.chevron",
@@ -388,7 +889,7 @@ const LINUX_REGIONS: &[&str] = &[
     "titleStrip.chip1",
     "titleStrip.chip2",
 ];
-const WINDOWS_REGIONS: &[&str] = &[
+const CAPTIONS_REGIONS: &[&str] = &[
     "titleStrip.captions",
     "titleStrip.brand",
     "titleStrip.menuBar",
@@ -402,10 +903,11 @@ const WINDOWS_REGIONS: &[&str] = &[
 /// `.strip` with its `.brand`: the mark and the wordmark, after the
 /// traffic lights on macOS; elsewhere at x=16 with `menu_bar` after it
 /// (titles in the main window only: a `MenuBar::listed` draws none) and,
-/// on Windows, the caption buttons on the right. The crumb and
+/// on Windows and Linux CSD, the caption buttons on the right. The crumb and
 /// whatever follows go in as children.
 pub fn strip(menu_bar: &Entity<MenuBar>, window: &Window, cx: &App) -> Div {
     let chrome = current(cx);
+    let layout = caption_layout_for(window, cx);
     let wordmark = StyledText::new("PwrRoute").with_highlights([(
         3..8,
         HighlightStyle {
@@ -413,12 +915,15 @@ pub fn strip(menu_bar: &Entity<MenuBar>, window: &Window, cx: &App) -> Div {
             ..Default::default()
         },
     )]);
-    let regions = match chrome {
-        Chrome::Mac => MAC_REGIONS,
-        Chrome::Linux => LINUX_REGIONS,
-        Chrome::Windows => WINDOWS_REGIONS,
+    if !layout.has_captions() {
+        e2e::clear_region(window, "titleStrip.captions");
+    }
+    let regions = match (chrome, layout.has_captions()) {
+        (Chrome::Mac, _) => MAC_REGIONS,
+        (_, true) => CAPTIONS_REGIONS,
+        (_, false) => LINUX_SSD_REGIONS,
     };
-    div()
+    let strip = div()
         .on_children_prepainted(e2e::regions(regions))
         .relative()
         .h(px(STRIP_HEIGHT + 1.0))
@@ -427,23 +932,11 @@ pub fn strip(menu_bar: &Entity<MenuBar>, window: &Window, cx: &App) -> Div {
         .items_center()
         .gap(px(12.0))
         .pl(px(chrome.brand_x()))
-        .pr(px(if chrome == Chrome::Windows {
-            CAPTIONS_RESERVE
-        } else {
-            16.0
-        }))
+        .pr(px(layout.right_reserve))
         .bg(theme::bg_titlebar())
         .border_b_1()
-        .border_color(theme::border_subtle())
-        // GPUI hides Windows' title bar, so the strip is where the window
-        // is dragged from (and double-clicked to maximize). The menu
-        // titles, the caption buttons and any child a caller adds that
-        // takes a click (`.occlude()`) block it.
-        .when(chrome == Chrome::Windows, |strip| {
-            strip
-                .window_control_area(WindowControlArea::Drag)
-                .child(captions(window))
-        })
+        .border_color(theme::border_subtle());
+    attach_strip_chrome(strip, layout, theme::bg_titlebar(), window)
         .child(
             div()
                 .flex()
@@ -465,31 +958,245 @@ pub fn strip(menu_bar: &Entity<MenuBar>, window: &Window, cx: &App) -> Div {
         .when(chrome != Chrome::Mac, |strip| strip.child(menu_bar.clone()))
 }
 
+/// Minimal 40px draggable title bar with no brand, menu bar, or bottom rule,
+/// for compact dialog windows (like the MCP approval prompt). On macOS it
+/// leaves room for AppKit's traffic lights; on Windows and Linux CSD it
+/// provides dragging and the platform's caption buttons.
+pub fn bare_strip(window: &Window, cx: &App) -> Div {
+    let layout = caption_layout_for(window, cx);
+    let strip = div().relative().h(px(STRIP_HEIGHT)).w_full().flex_none();
+    attach_strip_chrome(strip, layout, theme::bg_app(), window)
+}
+
+/// Attaches platform window-drag handling and painted caption buttons to a
+/// title strip div.
+fn attach_strip_chrome(
+    strip: Div,
+    layout: CaptionLayout,
+    backdrop: gpui_kit::Hsla,
+    window: &Window,
+) -> Div {
+    match layout.style {
+        CaptionStyle::None => strip,
+        CaptionStyle::Windows => {
+            // GPUI hides Windows' title bar, so the strip is where the window
+            // is dragged from (and double-clicked to maximize). The menu
+            // titles, the caption buttons and any child a caller adds that
+            // takes a click (`.occlude()`) block it.
+            strip
+                .window_control_area(WindowControlArea::Drag)
+                .child(deferred(windows_captions(layout, backdrop)))
+        }
+        CaptionStyle::Linux => {
+            let window_id = window.window_handle().window_id();
+            let strip = attach_linux_strip_drag(strip, window_id);
+            strip.child(deferred(linux_captions(layout, backdrop)))
+        }
+    }
+}
+
+fn point_xy(position: gpui_kit::Point<gpui_kit::Pixels>) -> (f32, f32) {
+    (f32::from(position.x), f32::from(position.y))
+}
+
+fn handle_linux_strip_move(
+    window_id: WindowId,
+    event: &MouseMoveEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let left_pressed = event.pressed_button == Some(MouseButton::Left);
+    let effect = update_strip_drag(cx, |drag| {
+        drag.on_mouse_move(window_id, point_xy(event.position), left_pressed)
+    });
+    if effect == StripEffect::StartMove {
+        window.start_window_move();
+    }
+}
+
+fn attach_linux_strip_drag(strip: Div, window_id: WindowId) -> Div {
+    strip
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                let effect = update_strip_drag(cx, |drag| {
+                    drag.on_left_down(
+                        window_id,
+                        point_xy(event.position),
+                        event.click_count,
+                        window.is_resizable(),
+                        window.is_maximized(),
+                        window.window_controls().maximize,
+                    )
+                });
+                if effect == StripEffect::ToggleZoom {
+                    window.zoom_window();
+                }
+            },
+        )
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            update_strip_drag(cx, |drag| drag.on_left_up(window_id));
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            update_strip_drag(cx, |drag| drag.on_left_up(window_id));
+        })
+        .on_mouse_down_out(move |_, _, cx| {
+            update_strip_drag(cx, |drag| drag.on_mouse_down_out(window_id));
+        })
+        .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+            handle_linux_strip_move(window_id, event, window, cx);
+        })
+        .on_mouse_down(
+            MouseButton::Right,
+            move |event: &MouseDownEvent, window, cx| {
+                let menu_supported = window.window_controls().window_menu;
+                let effect =
+                    update_strip_drag(cx, |drag| drag.on_right_down(window_id, menu_supported));
+                if effect == StripEffect::ShowMenu {
+                    window.show_window_menu(event.position);
+                }
+            },
+        )
+}
+
 /// Windows' minimize, maximize (restore while maximized) and close, on
 /// the strip's right edge: Windows draws them itself only with its own
 /// title bar, which GPUI hides. Each is a `WindowControlArea`, so Windows
 /// presses it (and offers Snap layouts on maximize) as its own.
-fn captions(window: &Window) -> Div {
-    let button = |id: &'static str, path: &'static str, area: WindowControlArea| {
-        let close = area == WindowControlArea::Close;
+fn windows_captions(layout: CaptionLayout, backdrop: gpui_kit::Hsla) -> Div {
+    let maximized = layout.restore_glyph;
+    let button =
+        |id: &'static str, label: &'static str, path: &'static str, area: WindowControlArea| {
+            let close = area == WindowControlArea::Close;
+            div()
+                .id(id)
+                .debug_selector(|| id.into())
+                .role(Role::Button)
+                .aria_label(label)
+                .group(id)
+                .occlude()
+                .window_control_area(area)
+                .w(px(CAPTION_WIDTH))
+                .h(px(STRIP_HEIGHT))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .when(close && !maximized, |button| button.rounded_tr(px(7.0)))
+                .hover(move |style| {
+                    style.bg(if close {
+                        theme::caption_close()
+                    } else {
+                        theme::bg_hover()
+                    })
+                })
+                .child(
+                    svg()
+                        .path(path)
+                        .flex_none()
+                        .size(px(10.0))
+                        .text_color(theme::text_secondary())
+                        .when(close, |glyph| {
+                            glyph.group_hover(id, |style| style.text_color(gpui_kit::white()))
+                        }),
+                )
+        };
+    let (max_label, max_icon) = if maximized {
+        ("Restore window", "pwrroute/caption-restore.svg")
+    } else {
+        ("Maximize window", "pwrroute/caption-maximize.svg")
+    };
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .h(px(STRIP_HEIGHT))
+        .bg(backdrop)
+        .flex()
+        .flex_none()
+        .when(layout.show_minimize, |row| {
+            row.child(button(
+                "caption-minimize",
+                "Minimize window",
+                "pwrroute/caption-minimize.svg",
+                WindowControlArea::Min,
+            ))
+        })
+        .when(layout.show_maximize, |row| {
+            row.child(button(
+                "caption-maximize",
+                max_label,
+                max_icon,
+                WindowControlArea::Max,
+            ))
+        })
+        .when(layout.show_close, |row| {
+            row.child(button(
+                "caption-close",
+                "Close window",
+                "pwrroute/caption-close.svg",
+                WindowControlArea::Close,
+            ))
+        })
+}
+
+/// Linux GNOME client-side caption buttons (design 1b): 24px circles, 6px
+/// apart, 16px from the right edge, close hovering to the danger wash.
+fn linux_captions(layout: CaptionLayout, backdrop: gpui_kit::Hsla) -> Div {
+    #[derive(Clone, Copy)]
+    enum Action {
+        Minimize,
+        Maximize,
+        Close,
+    }
+    let button = |id: &'static str, label: &'static str, path: &'static str, action: Action| {
+        let close = matches!(action, Action::Close);
         div()
             .id(id)
             .debug_selector(|| id.into())
+            .role(Role::Button)
+            .aria_label(label)
             .group(id)
             .occlude()
-            .window_control_area(area)
-            .w(px(CAPTION_WIDTH))
-            .h(px(STRIP_HEIGHT))
+            .cursor_pointer()
+            .size(px(LINUX_CAPTION_SIZE))
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
-            .when(close, |button| button.rounded_tr(px(7.0)))
+            .rounded_full()
+            .bg(theme::bg_hover())
             .hover(move |style| {
                 style.bg(if close {
-                    theme::caption_close()
+                    theme::danger_soft()
                 } else {
-                    theme::bg_hover()
+                    theme::bg_hover_strong()
                 })
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                match action {
+                    Action::Minimize => {
+                        if window.is_minimizable() && window.window_controls().minimize {
+                            window.minimize_window();
+                        }
+                    }
+                    Action::Maximize => {
+                        if (window.is_resizable() || window.is_maximized())
+                            && window.window_controls().maximize
+                        {
+                            window.zoom_window();
+                        }
+                    }
+                    Action::Close => crate::app_menu::close_window(window, cx),
+                }
             })
             .child(
                 svg()
@@ -497,32 +1204,154 @@ fn captions(window: &Window) -> Div {
                     .flex_none()
                     .size(px(10.0))
                     .text_color(theme::text_secondary())
-                    .when(close, |glyph| {
-                        glyph.group_hover(id, |style| style.text_color(gpui_kit::white()))
+                    .group_hover(id, move |style| {
+                        style.text_color(if close {
+                            theme::danger_text()
+                        } else {
+                            theme::text_primary()
+                        })
                     }),
             )
     };
-    let maximize = if window.is_maximized() {
-        "pwrroute/caption-restore.svg"
+    let (max_label, max_icon) = if layout.restore_glyph {
+        ("Restore window", "pwrroute/caption-restore.svg")
     } else {
-        "pwrroute/caption-maximize.svg"
+        ("Maximize window", "pwrroute/caption-maximize.svg")
     };
     div()
         .absolute()
         .top_0()
         .right_0()
+        .h(px(STRIP_HEIGHT))
+        .pl(px(8.0))
+        .pr(px(LINUX_CAPTION_INSET))
+        .bg(backdrop)
         .flex()
-        .child(button(
-            "caption-minimize",
-            "pwrroute/caption-minimize.svg",
-            WindowControlArea::Min,
-        ))
-        .child(button("caption-maximize", maximize, WindowControlArea::Max))
-        .child(button(
-            "caption-close",
-            "pwrroute/caption-close.svg",
-            WindowControlArea::Close,
-        ))
+        .flex_none()
+        .items_center()
+        .gap(px(LINUX_CAPTION_GAP))
+        .when(layout.show_minimize, |row| {
+            row.child(button(
+                "caption-minimize",
+                "Minimize window",
+                "pwrroute/caption-minimize.svg",
+                Action::Minimize,
+            ))
+        })
+        .when(layout.show_maximize, |row| {
+            row.child(button(
+                "caption-maximize",
+                max_label,
+                max_icon,
+                Action::Maximize,
+            ))
+        })
+        .when(layout.show_close, |row| {
+            row.child(button(
+                "caption-close",
+                "Close window",
+                "pwrroute/caption-close.svg",
+                Action::Close,
+            ))
+        })
+}
+
+/// Wraps a titled window's root element with Linux client-side window chrome:
+/// the 1px `--border-strong` square edge hairline (dropped on tiled edges and
+/// when maximized, design 1b) and invisible 4px edge / 8px corner resize
+/// handles. On macOS, Windows, and Linux server-side decorations this returns
+/// `content` unchanged with zero extra nesting.
+pub fn window_frame(content: impl IntoElement, window: &Window, cx: &App) -> AnyElement {
+    let chrome = current(cx);
+    let overridden = is_overridden(cx);
+    let decorations = window.window_decorations();
+    let is_maximized = window.is_maximized();
+    let linux_csd = client_tiling(chrome, overridden, decorations, is_maximized).is_some();
+    if !linux_csd {
+        return content.into_any_element();
+    }
+    let edges = frame_edges(chrome, overridden, decorations, is_maximized);
+    let handles = resize_edges(
+        chrome,
+        overridden,
+        decorations,
+        window.is_resizable(),
+        is_maximized,
+    );
+    let window_id = window.window_handle().window_id();
+    let overlay = (edges.any() || !handles.is_empty()).then(|| {
+        let border = edges.any().then(|| {
+            let hairline = gpui_kit::px(1.0);
+            div()
+                .debug_selector(|| WINDOW_BORDER_ID.into())
+                .absolute()
+                .inset_0()
+                .border_color(theme::border_strong())
+                .when(edges.top, |b| b.border_t(hairline))
+                .when(edges.bottom, |b| b.border_b(hairline))
+                .when(edges.left, |b| b.border_l(hairline))
+                .when(edges.right, |b| b.border_r(hairline))
+        });
+        // Defer at higher priority than priority-0 captions, menus and modal
+        // scrims so the 1px hairline is never painted over by the caption
+        // backdrop and the 4px/8px resize handles always win edge hit-testing.
+        deferred(
+            div()
+                .absolute()
+                .inset_0()
+                .children(border)
+                .children(handles.into_iter().map(resize_handle)),
+        )
+        .with_priority(FRAME_OVERLAY_PRIORITY)
+    });
+    div()
+        .relative()
+        .size_full()
+        // Continue tracking a pending title-strip drag even if a fast downward
+        // swipe leaves the 40px strip before the threshold is crossed.
+        .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+            handle_linux_strip_move(window_id, event, window, cx);
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            update_strip_drag(cx, |drag| drag.on_left_up(window_id));
+        })
+        .child(content)
+        .children(overlay)
+        .into_any_element()
+}
+
+fn cursor_style_for_resize_edge(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
+fn resize_handle(edge: ResizeEdge) -> Div {
+    let band = gpui_kit::px(RESIZE_EDGE_BAND);
+    let corner = gpui_kit::px(RESIZE_CORNER_SIZE);
+    let base = div()
+        .absolute()
+        .block_mouse_except_scroll()
+        .cursor(cursor_style_for_resize_edge(edge))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if window.is_resizable() {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            }
+        });
+    match edge {
+        ResizeEdge::Top => base.top_0().left_0().right_0().h(band),
+        ResizeEdge::Bottom => base.bottom_0().left_0().right_0().h(band),
+        ResizeEdge::Left => base.top_0().bottom_0().left_0().w(band),
+        ResizeEdge::Right => base.top_0().bottom_0().right_0().w(band),
+        ResizeEdge::TopLeft => base.top_0().left_0().size(corner),
+        ResizeEdge::TopRight => base.top_0().right_0().size(corner),
+        ResizeEdge::BottomLeft => base.bottom_0().left_0().size(corner),
+        ResizeEdge::BottomRight => base.bottom_0().right_0().size(corner),
+    }
 }
 
 /// The nav rail's width, and its width as icons (`app::Layout`).
@@ -1281,5 +2110,544 @@ mod tests {
             }),
             "no rules.json yet"
         );
+    }
+
+    /// `window_options` guarantees every titled window shares transparent
+    /// titlebar chrome, unzoomed macOS traffic lights, and Linux CSD.
+    #[gpui_kit::test]
+    fn window_options_are_consistent_even_when_zoomed(cx: &mut gpui_kit::TestAppContext) {
+        let prev = crate::theme::zoom();
+        crate::theme::set_zoom(2.0);
+        let options = cx.update(|cx| {
+            window_options(
+                WindowSpec::new("Test Window", (680.0, 320.0))
+                    .min((480.0, 260.0))
+                    .resizable(false),
+                cx,
+            )
+        });
+        crate::theme::set_zoom(prev);
+
+        let titlebar = options.titlebar.expect("titled window must set titlebar");
+        assert_eq!(titlebar.title.as_deref(), Some("Test Window"));
+        assert!(titlebar.appears_transparent);
+        assert_eq!(
+            titlebar.traffic_light_position,
+            Some(point(
+                gpui_kit::px(TRAFFIC_LIGHTS.0),
+                gpui_kit::px(TRAFFIC_LIGHTS.1),
+            ))
+        );
+        assert_eq!(options.window_decorations, Some(WindowDecorations::Client));
+        assert_eq!(options.app_id.as_deref(), Some("pwrroute"));
+        assert!(!options.is_resizable);
+        assert!(options.is_minimizable);
+    }
+
+    /// Structural contract: every `open_window` call in `crates/pwrroute-app/src`
+    /// goes through `chrome::window_options` (except the macOS borderless tray
+    /// popover in `tray/dropdown.rs`), and every titled window's `Render` wraps
+    /// its root in `chrome::window_frame` and draws `chrome::strip`,
+    /// `chrome::title_strip`, `aux_window::strip`, or `chrome::bare_strip`.
+    #[test]
+    fn every_titled_window_uses_unified_chrome_and_frame() {
+        fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read src dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_rs(&path, out);
+                } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs(&src_dir, &mut files);
+        files.sort();
+
+        fn prod_source(text: &str) -> &str {
+            let mut cut = text.len();
+            let mut offset = 0;
+            while let Some(pos) = text[offset..].find("\n#[cfg(test)]\nmod ") {
+                let start = offset + pos;
+                let line_end = text[start + 1..]
+                    .find('\n')
+                    .map_or(text.len(), |i| start + 1 + i);
+                let next_line_end = text[line_end + 1..]
+                    .find('\n')
+                    .map_or(text.len(), |i| line_end + 1 + i);
+                if text[line_end + 1..next_line_end].contains('{') {
+                    cut = start;
+                    break;
+                }
+                offset = next_line_end;
+            }
+            &text[..cut]
+        }
+
+        let mut openers = Vec::new();
+        for file in &files {
+            let rel = file
+                .strip_prefix(&src_dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == "tests.rs" || rel.ends_with("/tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(file).expect("read source");
+            let prod = prod_source(&text);
+            if prod.contains(".open_window(") {
+                openers.push(rel.clone());
+                if rel == "tray/dropdown.rs" {
+                    // macOS-only borderless tray PopUp card (titlebar: None).
+                    assert!(
+                        prod.contains("titlebar: None") && prod.contains("WindowKind::PopUp"),
+                        "{rel} is only exempt from window_options as a titlebar-less PopUp"
+                    );
+                } else {
+                    assert!(
+                        prod.contains("window_options("),
+                        "{rel} calls open_window without chrome::window_options"
+                    );
+                    assert!(
+                        !prod.contains("WindowDecorations::Server"),
+                        "{rel} must not force WindowDecorations::Server"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            openers,
+            vec![
+                "aux_window.rs",
+                "first_run.rs",
+                "importer_view.rs",
+                "main.rs",
+                "mcp.rs",
+                "onboarding.rs",
+                "settings/mod.rs",
+                "tray/dropdown.rs",
+            ],
+            "update this contract test if a new window creator is added"
+        );
+
+        let titled_views = [
+            "app.rs",
+            "settings/mod.rs",
+            "doc_window.rs",
+            "logs_window.rs",
+            "importer_view.rs",
+            "first_run.rs",
+            "onboarding.rs",
+            "mcp.rs",
+        ];
+        for rel in titled_views {
+            let text = std::fs::read_to_string(src_dir.join(rel)).expect("read view");
+            let prod = prod_source(&text);
+            assert!(
+                prod.contains("window_frame("),
+                "{rel} must wrap its root in chrome::window_frame for Linux CSD"
+            );
+            let has_strip = prod.contains("chrome::strip(")
+                || prod.contains("chrome::title_strip(")
+                || prod.contains("aux_window::strip(")
+                || prod.contains("chrome::bare_strip(");
+            assert!(
+                has_strip,
+                "{rel} must draw a shared chrome title strip (strip/title_strip/bare_strip)"
+            );
+        }
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_chrome() -> impl Strategy<Value = Chrome> {
+            prop_oneof![
+                Just(Chrome::Mac),
+                Just(Chrome::Windows),
+                Just(Chrome::Linux),
+            ]
+        }
+
+        fn arb_style() -> impl Strategy<Value = CaptionStyle> {
+            prop_oneof![
+                Just(CaptionStyle::None),
+                Just(CaptionStyle::Windows),
+                Just(CaptionStyle::Linux),
+            ]
+        }
+
+        fn arb_tiling() -> impl Strategy<Value = Tiling> {
+            (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+                |(top, left, right, bottom)| Tiling {
+                    top,
+                    left,
+                    right,
+                    bottom,
+                },
+            )
+        }
+
+        fn arb_decorations() -> impl Strategy<Value = Decorations> {
+            prop_oneof![
+                Just(Decorations::Server),
+                arb_tiling().prop_map(|tiling| Decorations::Client { tiling }),
+            ]
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        enum StripCmd {
+            LeftDown {
+                win: u64,
+                pos: (f32, f32),
+                clicks: usize,
+                resizable: bool,
+                maximized: bool,
+                platform_maximize: bool,
+            },
+            LeftUp(u64),
+            MouseDownOut(u64),
+            MouseMove {
+                win: u64,
+                pos: (f32, f32),
+                left_pressed: bool,
+            },
+            RightDown {
+                win: u64,
+                menu_supported: bool,
+            },
+        }
+
+        fn arb_pos() -> impl Strategy<Value = (f32, f32)> {
+            // Keep coordinates small enough that both sub-threshold jitter
+            // (< 4px) and real drags (>= 4px) happen frequently.
+            (0i16..=20, 0i16..=20).prop_map(|(x, y)| (f32::from(x), f32::from(y)))
+        }
+
+        fn arb_cmd() -> impl Strategy<Value = StripCmd> {
+            prop_oneof![
+                (
+                    1u64..=3,
+                    arb_pos(),
+                    0usize..=4,
+                    any::<bool>(),
+                    any::<bool>(),
+                    any::<bool>(),
+                )
+                    .prop_map(
+                        |(win, pos, clicks, resizable, maximized, platform_maximize)| {
+                            StripCmd::LeftDown {
+                                win,
+                                pos,
+                                clicks,
+                                resizable,
+                                maximized,
+                                platform_maximize,
+                            }
+                        }
+                    ),
+                (1u64..=3).prop_map(StripCmd::LeftUp),
+                (1u64..=3).prop_map(StripCmd::MouseDownOut),
+                (1u64..=3, arb_pos(), any::<bool>()).prop_map(|(win, pos, left_pressed)| {
+                    StripCmd::MouseMove {
+                        win,
+                        pos,
+                        left_pressed,
+                    }
+                }),
+                (1u64..=3, any::<bool>()).prop_map(|(win, menu_supported)| StripCmd::RightDown {
+                    win,
+                    menu_supported,
+                }),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn caption_layout_respects_capabilities_and_clearance(
+                style in arb_style(),
+                is_minimizable in any::<bool>(),
+                is_resizable in any::<bool>(),
+                is_maximized in any::<bool>(),
+                platform_minimize in any::<bool>(),
+                platform_maximize in any::<bool>(),
+            ) {
+                let layout = caption_layout(CaptionSpec {
+                    style,
+                    is_minimizable,
+                    is_resizable,
+                    is_maximized,
+                    platform_minimize,
+                    platform_maximize,
+                });
+                match style {
+                    CaptionStyle::None => {
+                        prop_assert!(!layout.has_captions());
+                        prop_assert_eq!(layout.button_count(), 0);
+                        prop_assert!(!layout.show_close);
+                        prop_assert!(!layout.show_minimize);
+                        prop_assert!(!layout.show_maximize);
+                        prop_assert_eq!(layout.right_reserve, 16.0);
+                    }
+                    CaptionStyle::Windows => {
+                        prop_assert!(layout.has_captions());
+                        prop_assert!(layout.show_close);
+                        prop_assert_eq!(layout.show_minimize, is_minimizable);
+                        prop_assert_eq!(layout.show_maximize, is_resizable);
+                        prop_assert_eq!(layout.restore_glyph, is_maximized);
+                        let buttons_w = layout.button_count() as f32 * CAPTION_WIDTH;
+                        prop_assert!(layout.right_reserve >= buttons_w + 12.0);
+                        if layout.button_count() == 3 {
+                            prop_assert_eq!(layout.right_reserve, CAPTIONS_RESERVE);
+                        }
+                    }
+                    CaptionStyle::Linux => {
+                        prop_assert!(layout.has_captions());
+                        prop_assert!(layout.show_close);
+                        prop_assert_eq!(layout.show_minimize, is_minimizable && platform_minimize);
+                        prop_assert_eq!(
+                            layout.show_maximize,
+                            (is_resizable || is_maximized) && platform_maximize
+                        );
+                        prop_assert_eq!(layout.restore_glyph, is_maximized);
+                        let count = layout.button_count();
+                        let buttons_w = count as f32 * LINUX_CAPTION_SIZE
+                            + count.saturating_sub(1) as f32 * LINUX_CAPTION_GAP;
+                        prop_assert!(layout.right_reserve >= LINUX_CAPTION_INSET + buttons_w + 12.0);
+                        if count == 3 {
+                            prop_assert_eq!(layout.right_reserve, LINUX_CAPTIONS_RESERVE);
+                        }
+                        // Vertically centered 24px circles sit at y=8..32, clear of 4px top resize edge.
+                        let top_y = (STRIP_HEIGHT - LINUX_CAPTION_SIZE) / 2.0;
+                        prop_assert!(top_y >= RESIZE_EDGE_BAND);
+                        // Right inset 16px keeps Close clear of 8px top-right corner resize handle.
+                        prop_assert!(LINUX_CAPTION_INSET >= RESIZE_CORNER_SIZE);
+                    }
+                }
+            }
+
+            #[test]
+            fn frame_edges_and_resize_handles_match_decorations_and_tiling(
+                chrome in arb_chrome(),
+                overridden in any::<bool>(),
+                decorations in arb_decorations(),
+                is_resizable in any::<bool>(),
+                is_maximized in any::<bool>(),
+            ) {
+                let edges = frame_edges(chrome, overridden, decorations, is_maximized);
+                let handles = resize_edges(chrome, overridden, decorations, is_resizable, is_maximized);
+                let style = caption_style_for(chrome, overridden, decorations);
+
+                let linux_csd = chrome == Chrome::Linux
+                    && (overridden || matches!(decorations, Decorations::Client { .. }));
+                if !linux_csd {
+                    prop_assert!(!edges.any());
+                    prop_assert!(handles.is_empty());
+                    if chrome == Chrome::Linux {
+                        // Non-composited Linux SSD must never draw duplicate caption buttons.
+                        prop_assert_eq!(style, CaptionStyle::None);
+                    }
+                } else {
+                    prop_assert_eq!(style, CaptionStyle::Linux);
+                    if is_maximized {
+                        prop_assert!(!edges.any());
+                        prop_assert!(handles.is_empty());
+                    } else {
+                        let expected_tiling = if overridden {
+                            Tiling::default()
+                        } else if let Decorations::Client { tiling } = decorations {
+                            tiling
+                        } else {
+                            unreachable!()
+                        };
+                        prop_assert_eq!(edges.top, !expected_tiling.top);
+                        prop_assert_eq!(edges.bottom, !expected_tiling.bottom);
+                        prop_assert_eq!(edges.left, !expected_tiling.left);
+                        prop_assert_eq!(edges.right, !expected_tiling.right);
+                        if !is_resizable {
+                            prop_assert!(handles.is_empty());
+                        } else {
+                            // Corners must appear after edges so corner hit-testing wins.
+                            let is_corner = |e: ResizeEdge| {
+                                matches!(
+                                    e,
+                                    ResizeEdge::TopLeft
+                                        | ResizeEdge::TopRight
+                                        | ResizeEdge::BottomLeft
+                                        | ResizeEdge::BottomRight
+                                )
+                            };
+                            let first_corner = handles.iter().position(|&e| is_corner(e));
+                            let last_edge = handles.iter().rposition(|&e| !is_corner(e));
+                            if let (Some(fc), Some(le)) = (first_corner, last_edge) {
+                                prop_assert!(le < fc);
+                            }
+                            prop_assert_eq!(handles.contains(&ResizeEdge::Top), !expected_tiling.top);
+                            prop_assert_eq!(handles.contains(&ResizeEdge::Bottom), !expected_tiling.bottom);
+                            prop_assert_eq!(handles.contains(&ResizeEdge::Left), !expected_tiling.left);
+                            prop_assert_eq!(handles.contains(&ResizeEdge::Right), !expected_tiling.right);
+                            prop_assert_eq!(
+                                handles.contains(&ResizeEdge::TopLeft),
+                                !expected_tiling.top && !expected_tiling.left
+                            );
+                            prop_assert_eq!(
+                                handles.contains(&ResizeEdge::TopRight),
+                                !expected_tiling.top && !expected_tiling.right
+                            );
+                            prop_assert_eq!(
+                                handles.contains(&ResizeEdge::BottomLeft),
+                                !expected_tiling.bottom && !expected_tiling.left
+                            );
+                            prop_assert_eq!(
+                                handles.contains(&ResizeEdge::BottomRight),
+                                !expected_tiling.bottom && !expected_tiling.right
+                            );
+                        }
+                    }
+                }
+            }
+
+            #[test]
+            fn strip_interaction_model_matches_oracle(
+                cmds in prop::collection::vec(arb_cmd(), 1..60),
+            ) {
+                let mut real = StripInteraction::default();
+                let mut oracle_pending: Option<(u64, (f32, f32))> = None;
+
+                for cmd in cmds {
+                    match cmd {
+                        StripCmd::LeftDown {
+                            win,
+                            pos,
+                            clicks,
+                            resizable,
+                            maximized,
+                            platform_maximize,
+                        } => {
+                            let got = real.on_left_down(
+                                WindowId::from(win),
+                                pos,
+                                clicks,
+                                resizable,
+                                maximized,
+                                platform_maximize,
+                            );
+                            let expected = if clicks >= 2 {
+                                oracle_pending = None;
+                                if (resizable || maximized) && platform_maximize {
+                                    StripEffect::ToggleZoom
+                                } else {
+                                    StripEffect::None
+                                }
+                            } else if clicks == 1 {
+                                oracle_pending = Some((win, pos));
+                                StripEffect::None
+                            } else {
+                                oracle_pending = None;
+                                StripEffect::None
+                            };
+                            prop_assert_eq!(got, expected);
+                        }
+                        StripCmd::LeftUp(win) => {
+                            real.on_left_up(WindowId::from(win));
+                            if oracle_pending.is_some_and(|(id, _)| id == win) {
+                                oracle_pending = None;
+                            }
+                        }
+                        StripCmd::MouseDownOut(win) => {
+                            real.on_mouse_down_out(WindowId::from(win));
+                            if oracle_pending.is_some_and(|(id, _)| id == win) {
+                                oracle_pending = None;
+                            }
+                        }
+                        StripCmd::MouseMove {
+                            win,
+                            pos,
+                            left_pressed,
+                        } => {
+                            let got = real.on_mouse_move(WindowId::from(win), pos, left_pressed);
+                            let expected = match oracle_pending {
+                                Some((id, origin)) if id == win => {
+                                    if !left_pressed {
+                                        oracle_pending = None;
+                                        StripEffect::None
+                                    } else {
+                                        let dx = pos.0 - origin.0;
+                                        let dy = pos.1 - origin.1;
+                                        if dx * dx + dy * dy
+                                            >= STRIP_DRAG_THRESHOLD * STRIP_DRAG_THRESHOLD
+                                        {
+                                            oracle_pending = None;
+                                            StripEffect::StartMove
+                                        } else {
+                                            StripEffect::None
+                                        }
+                                    }
+                                }
+                                _ => StripEffect::None,
+                            };
+                            prop_assert_eq!(got, expected);
+                        }
+                        StripCmd::RightDown {
+                            win,
+                            menu_supported,
+                        } => {
+                            let got = real.on_right_down(WindowId::from(win), menu_supported);
+                            if oracle_pending.is_some_and(|(id, _)| id == win) {
+                                oracle_pending = None;
+                            }
+                            let expected = if menu_supported {
+                                StripEffect::ShowMenu
+                            } else {
+                                StripEffect::None
+                            };
+                            prop_assert_eq!(got, expected);
+                        }
+                    }
+                    prop_assert_eq!(
+                        real.pending_move,
+                        oracle_pending.map(|(id, pos)| (WindowId::from(id), pos))
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn strip_jitter_preserves_double_click_zoom() {
+            let mut sm = StripInteraction::default();
+            let win = WindowId::from(1u64);
+            assert_eq!(
+                sm.on_left_down(win, (100.0, 20.0), 1, true, false, true),
+                StripEffect::None
+            );
+            // 2px touchpad jitter stays below STRIP_DRAG_THRESHOLD (4px).
+            assert_eq!(
+                sm.on_mouse_move(win, (102.0, 21.0), true),
+                StripEffect::None
+            );
+            sm.on_left_up(win);
+            // Second click toggles zoom cleanly.
+            assert_eq!(
+                sm.on_left_down(win, (102.0, 21.0), 2, true, false, true),
+                StripEffect::ToggleZoom
+            );
+            // Crossing the threshold initiates a single compositor move.
+            assert_eq!(
+                sm.on_left_down(win, (100.0, 20.0), 1, true, false, true),
+                StripEffect::None
+            );
+            assert_eq!(
+                sm.on_mouse_move(win, (100.0, 25.0), true),
+                StripEffect::StartMove
+            );
+            assert_eq!(
+                sm.on_mouse_move(win, (100.0, 40.0), true),
+                StripEffect::None
+            );
+        }
     }
 }

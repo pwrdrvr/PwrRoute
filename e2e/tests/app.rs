@@ -99,7 +99,10 @@ fn launches_and_draws_the_title_strip() {
         let (help_x, ..) = region(&state, "menuBar.help");
         assert!(menu_x <= file_x && file_x < help_x);
     }
-    if cfg!(target_os = "windows") {
+    if cfg!(target_os = "windows")
+        || (cfg!(target_os = "linux")
+            && state["main"]["regions"]["titleStrip.captions"].is_object())
+    {
         let (caps_x, caps_y, caps_w, caps_h) = region(&state, "titleStrip.captions");
         assert_eq!((caps_y, caps_x + caps_w), (0.0, viewport_width));
         assert_eq!(caps_h, STRIP_HEIGHT - 1.0);

@@ -896,7 +896,7 @@ impl Render for LogsWindow {
         }
         self.h_max = (self.view.widest() as f32 * self.char_width - self.text_width).max(0.0);
         self.h_offset = self.h_offset.min(self.h_max);
-        div()
+        let root = div()
             .id("logs-window")
             .role(gpui_kit::Role::Pane)
             .aria_label("Logs")
@@ -923,7 +923,8 @@ impl Render for LogsWindow {
                     .child(self.toolbar(window, cx))
                     .child(self.viewport(cx)),
             )
-            .child(self.status_bar(cx))
+            .child(self.status_bar(cx));
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 

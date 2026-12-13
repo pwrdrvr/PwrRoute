@@ -1782,7 +1782,7 @@ impl Render for PwrRoute {
         let pane = (rail.is_none() || !layout.stacked).then_some(pane);
         // Activity's Add a rule sheet, over everything.
         let sheet = activity_actions::sheet(self, window, cx);
-        div()
+        let root = div()
             .on_children_prepainted(|bounds, window, cx| {
                 e2e::frame(window);
                 e2e::regions(&["titleStrip", "body"])(bounds, window, cx);
@@ -1832,7 +1832,8 @@ impl Render for PwrRoute {
                 }),
             )
             // Over the toast: a sheet is modal.
-            .children(sheet)
+            .children(sheet);
+        chrome::window_frame(root, window, cx)
     }
 }
 

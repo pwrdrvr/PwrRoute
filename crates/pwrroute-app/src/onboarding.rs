@@ -850,43 +850,28 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
         return;
     }
     let request = Rc::new(());
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = gpui_kit::Bounds::centered(
-        display,
-        gpui_kit::size(crate::theme::px(680.0), crate::theme::px(320.0)),
+    let token = request.clone();
+    let options = crate::chrome::window_options(
+        crate::chrome::WindowSpec::new("Set up PwrRoute", (680.0, 320.0))
+            .min((480.0, 260.0))
+            .resizable(false),
         cx,
     );
-    let token = request.clone();
-    let Ok(window) = cx.open_window(
-        gpui_kit::WindowOptions {
-            window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(gpui_kit::TitlebarOptions {
-                title: Some("Set up PwrRoute".into()),
-                ..Default::default()
-            }),
-            app_id: Some("pwrroute".into()),
-            ..Default::default()
-        },
-        |_, cx| {
-            cx.new(|cx| {
-                cx.on_release(move |_, cx| {
-                    if cx
-                        .try_global::<Opening>()
-                        .is_some_and(|opening| Rc::ptr_eq(&opening.request, &token))
-                    {
-                        cx.remove_global::<Opening>();
-                        crate::engine_worker::cancel_service(
-                            cx,
-                            crate::engine_worker::Lane::Config,
-                        );
-                    }
-                })
-                .detach();
-                Preparing { failure: None }
+    let Ok(window) = cx.open_window(options, |_, cx| {
+        cx.new(|cx| {
+            cx.on_release(move |_, cx| {
+                if cx
+                    .try_global::<Opening>()
+                    .is_some_and(|opening| Rc::ptr_eq(&opening.request, &token))
+                {
+                    cx.remove_global::<Opening>();
+                    crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Config);
+                }
             })
-        },
-    ) else {
+            .detach();
+            Preparing::new(cx)
+        })
+    }) else {
         return;
     };
     cx.set_global(Opening {
@@ -963,42 +948,86 @@ struct Opening {
 }
 impl gpui_kit::Global for Opening {}
 pub(crate) struct Preparing {
-    failure: Option<String>,
+    pub(crate) failure: Option<String>,
+    menu_bar: gpui_kit::Entity<crate::menu_bar::MenuBar>,
+}
+impl Preparing {
+    pub(crate) fn new(cx: &mut gpui_kit::App) -> Self {
+        Self {
+            failure: None,
+            menu_bar: crate::menu_bar::MenuBar::listed("Set up PwrRoute", cx),
+        }
+    }
 }
 impl Render for Preparing {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl gpui_kit::IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl gpui_kit::IntoElement {
         use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
-        gpui_kit::div()
+        let strip = crate::chrome::strip(&self.menu_bar, window, cx)
+            .child(crate::theme::text(
+                "\u{203a}",
+                14.0,
+                500.0,
+                crate::theme::text_subtle(),
+            ))
+            .child(crate::theme::text(
+                "Set up",
+                13.0,
+                500.0,
+                crate::theme::text_secondary(),
+            ));
+        let root = gpui_kit::div()
+            .id("setup-preparing")
+            .debug_selector(|| "setup-preparing".into())
             .size_full()
             .flex()
             .flex_col()
-            .justify_center()
-            .p(crate::theme::px(32.0))
-            .gap(crate::theme::px(16.0))
             .bg(crate::theme::bg_app())
-            .child(crate::theme::text(
-                "Set up PwrRoute",
-                20.0,
-                600.0,
-                crate::theme::text_primary(),
-            ))
-            .child(crate::theme::text(
-                self.failure
-                    .clone()
-                    .unwrap_or_else(|| "Reading the config and looking for browsers…".into()),
-                13.0,
-                500.0,
-                crate::theme::text_muted(),
-            ))
-            .children(self.failure.as_ref().map(|_| {
-                crate::widgets::button("Try again", crate::widgets::ButtonKind::Default, true)
-                    .id("setup-retry-scan")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        crate::browser_scan::rescan(cx);
-                        this.failure = None;
-                        cx.notify();
-                    }))
-            }))
+            .text_color(crate::theme::text_primary())
+            .font_family(crate::theme::SANS)
+            .child(strip)
+            .child(
+                gpui_kit::div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .p(crate::theme::px(32.0))
+                    .gap(crate::theme::px(16.0))
+                    .child(crate::theme::text(
+                        "Set up PwrRoute",
+                        20.0,
+                        600.0,
+                        crate::theme::text_primary(),
+                    ))
+                    .child(crate::theme::text(
+                        self.failure.clone().unwrap_or_else(|| {
+                            "Reading the config and looking for browsers…".into()
+                        }),
+                        13.0,
+                        500.0,
+                        crate::theme::text_muted(),
+                    ))
+                    .children(self.failure.as_ref().map(|_| {
+                        crate::widgets::button(
+                            "Try again",
+                            crate::widgets::ButtonKind::Default,
+                            true,
+                        )
+                        .id("setup-retry-scan")
+                        .debug_selector(|| "setup-retry-scan".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            crate::browser_scan::rescan(cx);
+                            this.failure = None;
+                            cx.notify();
+                        }))
+                    })),
+            );
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 
@@ -2698,7 +2727,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn review_regression_preparing_is_a_dock_window(cx: &mut TestAppContext) {
-        cx.add_window_view(|_, _| Preparing { failure: None });
+        cx.add_window_view(|_, cx| Preparing::new(cx));
         cx.update(|cx| assert!(crate::dock::has_dock_window(cx)));
     }
 }

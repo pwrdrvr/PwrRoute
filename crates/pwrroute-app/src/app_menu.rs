@@ -94,16 +94,36 @@ pub fn quit(cx: &mut App) {
     cx.quit();
 }
 
+/// Closes `window`, asking first when the main window holds an unsaved rule
+/// draft. Shared by ⌘W / Ctrl+W, File › Close Window, and the Linux CSD
+/// close button so every path honors the draft prompt.
+pub fn close_window(window: &mut gpui_kit::Window, cx: &mut App) {
+    if let Some(Some(view)) = window.root::<crate::app::PwrRoute>()
+        && view.update(cx, |this, cx| {
+            this.ask_before_leaving(crate::app::Leave::Close, cx)
+        })
+    {
+        return;
+    }
+    window.remove_window();
+}
+
 /// Install the menus and shortcuts for this OS.
 pub fn install(cx: &mut App) {
-    install_for(Chrome::host(), cx);
+    crate::chrome::clear_override(cx);
+    install_with(Chrome::host(), cx);
 }
 
 /// Install the menus and shortcuts as `chrome` has them. Tests and the
-/// `screens` example pass Windows or Linux on a Mac to draw that strip,
-/// with its Ctrl shortcuts.
+/// `screens` example pass Windows or Linux on a Mac (or Linux in headless
+/// tests) to draw that strip, with its Ctrl shortcuts.
+#[allow(dead_code, reason = "used by window tests and the screens example")]
 pub fn install_for(chrome: Chrome, cx: &mut App) {
     crate::chrome::set(chrome, cx);
+    install_with(chrome, cx);
+}
+
+fn install_with(chrome: Chrome, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| quit(cx));
     // ⌘, or Ctrl+, and the Settings window's control bindings.
     settings::install(cx);
@@ -123,23 +143,23 @@ pub fn install_for(chrome: Chrome, cx: &mut App) {
     });
     cx.on_action(|_: &ImportFinickyConfig, cx| crate::importer_view::prompt_for_config(cx));
     cx.on_action(|_: &CloseWindow, cx| {
-        in_front_window(cx, |window, cx| {
-            // The main window asks first while a draft has unsaved
-            // changes, as its close button does.
-            if let Some(Some(view)) = window.root::<crate::app::PwrRoute>()
-                && view.update(cx, |this, cx| {
-                    this.ask_before_leaving(crate::app::Leave::Close, cx)
-                })
-            {
-                return;
-            }
-            window.remove_window();
-        });
+        in_front_window(cx, close_window);
     });
     cx.on_action(|_: &Minimize, cx| {
-        in_front_window(cx, |window, _| window.minimize_window());
+        in_front_window(cx, |window, _| {
+            if window.is_minimizable() && window.window_controls().minimize {
+                window.minimize_window();
+            }
+        });
     });
-    cx.on_action(|_: &Zoom, cx| in_front_window(cx, |window, _| window.zoom_window()));
+    cx.on_action(|_: &Zoom, cx| {
+        in_front_window(cx, |window, _| {
+            if (window.is_resizable() || window.is_maximized()) && window.window_controls().maximize
+            {
+                window.zoom_window();
+            }
+        });
+    });
     cx.on_action(|_: &Cut, cx| replay("x", cx));
     cx.on_action(|_: &Copy, cx| replay("c", cx));
     cx.on_action(|_: &Paste, cx| replay("v", cx));
