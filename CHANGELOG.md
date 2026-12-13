@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.20.0 - 2026-12-13
+
+- Linux windows - Main, Settings, import, setup and agent-approval windows use a consistent title strip with Minimize, Maximize or Restore, Close, dragging and edge resizing when supported by the desktop. Native title bars no longer appear around the custom strip; desktops that supply their own decorations retain those controls. Closing the main window still asks about unsaved rule drafts.
+- Setup and agent approvals - The Preparing window has working window controls in both its loading and retry states. Agent-approval prompts have a draggable title strip on Windows and Linux, and closing a prompt denies the request. Long import titles shorten to leave the step controls and window buttons visible.
+- Window controls - Windows caption buttons stay visible when title-strip content overflows, and fixed-size dialogs omit Maximize. On macOS, secondary windows retain the correct traffic-light placement when opened while the interface is zoomed.
+- Dependency maintenance - Includes the unpublished v0.19.1 updates to URL parsing, public-suffix data used by domain suggestions, local-time handling, interprocess communication, HTTP requests and the MCP SDK, plus serde_json 1.0.157 and updated third-party notices. The carried updates include anyhow 1.0.105, Jiff 0.2.46, url 2.5.9, interprocess 2.4.9, ureq 3.5.2, psl 2.1.262 and rmcp 3.11.0.
+- Documentation - Includes the unpublished v0.19.1 README Overview hero and screenshot gallery for Rules, Test a link, Activity, Finicky import, Local agents and tray states, with links to the product and comparison pages.
+
 ## v0.19.1 - 2026-12-04
 
 - Dependency maintenance - Refreshes URL parsing, public-suffix data used by domain suggestions, local-time handling, interprocess communication, HTTP requests and the MCP SDK, with updated third-party notices. Includes anyhow 1.0.105, Jiff 0.2.46, url 2.5.9, interprocess 2.4.9, ureq 3.5.2, psl 2.1.262 and rmcp 3.11.0.
