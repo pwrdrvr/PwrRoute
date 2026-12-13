@@ -27,10 +27,9 @@ use std::time::SystemTime;
 use crate::theme::px;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Global,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, point,
+    App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowHandle, div,
 };
 use pwrroute_engine::Privacy;
 use pwrroute_engine::{ConfigChoice, RulesFile, SourceLines, Verdict, Visual, discovery};
@@ -445,34 +444,18 @@ fn show_attempt(
     let failed_outcome = saved
         .clone()
         .map_or(ImportOutcome::Cancelled, SavedImport::outcome);
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = Bounds::centered(
-        display,
-        crate::zoom::window_size(display, WINDOW_SIZE, cx),
+    let options = crate::chrome::window_options(
+        crate::chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE).min((980.0, 560.0)),
         cx,
     );
-    let opened = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(TitlebarOptions {
-                title: Some("PwrRoute".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(16.0), px(13.0))),
-            }),
-            app_id: Some("pwrroute".to_owned()),
-            window_min_size: Some(crate::zoom::min_size(display, (980.0, 560.0), cx)),
-            ..Default::default()
-        },
-        |_, cx| {
-            cx.new(|cx| {
-                let mut importer = Importer::new(model, cx);
-                importer.from_first_run = from_first_run;
-                importer.saved = saved;
-                importer
-            })
-        },
-    );
+    let opened = cx.open_window(options, |_, cx| {
+        cx.new(|cx| {
+            let mut importer = Importer::new(model, cx);
+            importer.from_first_run = from_first_run;
+            importer.saved = saved;
+            importer
+        })
+    });
     match opened {
         Ok(window) => {
             let _ = window.update(cx, |this, window, cx| window.focus(&this.focus, cx));
@@ -1352,18 +1335,22 @@ fn stepper(model: &ImportModel) -> Div {
     row
 }
 
-/// The strip: brand, "Import ~/.finicky.ts" and the stepper.
+/// The strip: brand, "Import ~/.finicky.ts" and the stepper. The file path
+/// ellipsizes before it can push the stepper into the right-side caption
+/// buttons on narrow windows.
 fn title_strip(model: &ImportModel, menu_bar: &Entity<MenuBar>, window: &Window, cx: &App) -> Div {
     crate::chrome::strip(menu_bar, window, cx)
         .child(text("\u{203a}", 14.0, 500.0, theme::text_subtle()))
-        .child(text(
+        .child(div().min_w_0().flex_shrink(1.0).child(one_line(
             format!("Import {}", model.shown),
-            13.0,
+            theme::SANS,
             500.0,
+            13.0,
+            18.0,
             theme::text_secondary(),
-        ))
+        )))
         .when(model.rules_file.is_none(), |strip| {
-            strip.child(stepper(model))
+            strip.child(stepper(model).debug_selector(|| "importer-stepper".into()))
         })
 }
 
@@ -2491,7 +2478,7 @@ impl Render for Importer {
             }
         };
 
-        div()
+        let root = div()
             .id(ROOT_ID)
             .role(gpui_kit::Role::Dialog)
             .aria_label("Import configuration")
@@ -2521,7 +2508,8 @@ impl Render for Importer {
                     .flex()
                     .child(body),
             )
-            .child(footer(&model, self.saved.as_ref(), cx))
+            .child(footer(&model, self.saved.as_ref(), cx));
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 

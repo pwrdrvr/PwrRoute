@@ -101,6 +101,8 @@ mod e2e {
         |_, _, _| {}
     }
 
+    pub fn clear_region(_: &Window, _: &'static str) {}
+
     pub fn frame(_: &Window) {}
 
     pub fn requested() -> bool {

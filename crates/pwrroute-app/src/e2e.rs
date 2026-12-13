@@ -159,6 +159,17 @@ pub fn regions(
     }
 }
 
+/// Drops a named region for `window` when the hook is on (e.g. a Linux window
+/// whose compositor switched from client-side to server-side decorations).
+pub fn clear_region(window: &Window, name: &'static str) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    with_painted(window.window_handle().window_id(), |painted| {
+        painted.regions.remove(name);
+    });
+}
+
 /// Counts a frame of the main window. Called from the root's prepaint.
 pub fn frame(window: &Window) {
     if ENABLED.load(Ordering::Relaxed) {

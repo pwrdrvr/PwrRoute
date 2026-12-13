@@ -31,10 +31,10 @@ use crate::{local_time, theme::px};
 use gpui_kit::base::Button;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, FocusHandle, Global,
+    App, AppContext as _, BorrowAppContext as _, Context, Div, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowHandle, WindowKind,
+    div,
 };
 use pwrroute_engine::{
     ConfigChoice, Limits,
@@ -762,41 +762,21 @@ fn open_prompt(request: ApprovalRequest, reply: ApprovalReply, cx: &mut App) {
     let id = request.id.clone();
     let client = request.client_name.clone();
     let title = prompt_title(&request);
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = Bounds::centered(
-        display,
-        crate::zoom::window_size(display, (PROMPT_WIDTH, ASKING_HEIGHT), cx),
+    // On macOS the panel shows over everything without taking the keyboard:
+    // an agent asks while the person types in its terminal, and Return there
+    // must not reach Allow. A click makes it key. Elsewhere the window must
+    // come to the front to be seen at all, so `KEY_GRACE` guards its first
+    // moment.
+    let options = crate::chrome::window_options(
+        crate::chrome::WindowSpec::new(title.clone(), (PROMPT_WIDTH, ASKING_HEIGHT))
+            .min((PROMPT_WIDTH, SHORT_HEIGHT))
+            .kind(PROMPT_KIND)
+            .focus(PROMPT_KIND == WindowKind::Normal),
         cx,
     );
-    let opened = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(TitlebarOptions {
-                title: Some(title.clone().into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(crate::TRAFFIC_LIGHTS.0),
-                    px(crate::TRAFFIC_LIGHTS.1),
-                )),
-            }),
-            app_id: Some("pwrroute".to_owned()),
-            window_min_size: Some(crate::zoom::min_size(
-                display,
-                (PROMPT_WIDTH, SHORT_HEIGHT),
-                cx,
-            )),
-            kind: PROMPT_KIND,
-            // On macOS the panel shows over everything without taking the
-            // keyboard: an agent asks while the person types in its
-            // terminal, and Return there must not reach Allow. A click
-            // makes it key. Elsewhere the window must come to the front to
-            // be seen at all, so `KEY_GRACE` guards its first moment.
-            focus: PROMPT_KIND == WindowKind::Normal,
-            ..Default::default()
-        },
-        |window, cx| cx.new(|cx| ApprovalWindow::new(request, reply, window, cx)),
-    );
+    let opened = cx.open_window(options, |window, cx| {
+        cx.new(|cx| ApprovalWindow::new(request, reply, window, cx))
+    });
     match opened {
         Ok(window) => {
             log::info!("approval window open for agent {client:?}");
@@ -1321,7 +1301,7 @@ impl Render for ApprovalWindow {
             Stage::Asking => self.asking(cx),
             _ => self.outcome(cx),
         };
-        div()
+        let root = div()
             .id("mcp-approval")
             .role(gpui_kit::Role::Dialog)
             .aria_label("Local agent approval")
@@ -1332,11 +1312,12 @@ impl Render for ApprovalWindow {
             .size_full()
             .flex()
             .flex_col()
-            .pt(px(crate::chrome::STRIP_HEIGHT))
             .bg(theme::bg_app())
             .text_color(theme::text_primary())
             .font_family(theme::SANS)
-            .child(body)
+            .child(crate::chrome::bare_strip(window, cx))
+            .child(body);
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 
@@ -2233,6 +2214,63 @@ mod tests {
             heights[1] > heights[0],
             "a long title asks for more: {heights:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn approval_window_draws_platform_captions_and_linux_close_denies(cx: &mut TestAppContext) {
+        // macOS: no painted captions or Linux border.
+        cx.update(|cx| crate::app_menu::install_for(crate::chrome::Chrome::Mac, cx));
+        let (_, mac_vcx, _) = approval_window(cx, "mac-agent");
+        mac_vcx.simulate_resize(gpui_kit::size(px(PROMPT_WIDTH), px(ASKING_HEIGHT)));
+        draw(mac_vcx);
+        assert!(mac_vcx.debug_bounds("caption-close").is_none());
+        assert!(
+            mac_vcx
+                .debug_bounds(crate::chrome::WINDOW_BORDER_ID)
+                .is_none()
+        );
+
+        // Windows: 46×40 caption buttons pinned to right edge, no Linux border.
+        cx.update(|cx| crate::app_menu::install_for(crate::chrome::Chrome::Windows, cx));
+        let (_, win_vcx, _) = approval_window(cx, "win-agent");
+        win_vcx.simulate_resize(gpui_kit::size(px(PROMPT_WIDTH), px(ASKING_HEIGHT)));
+        draw(win_vcx);
+        let win_viewport = win_vcx.update(|window, _| window.viewport_size());
+        let win_close = win_vcx
+            .debug_bounds("caption-close")
+            .expect("Windows approval window must draw caption-close");
+        assert_eq!(win_close.right(), win_viewport.width);
+        assert!(
+            win_vcx
+                .debug_bounds(crate::chrome::WINDOW_BORDER_ID)
+                .is_none()
+        );
+
+        // Linux CSD: 24px circular caption buttons + 1px window hairline;
+        // clicking caption-close denies and closes the window.
+        cx.update(|cx| crate::app_menu::install_for(crate::chrome::Chrome::Linux, cx));
+        let (_, lin_vcx, mut answer) = approval_window(cx, "linux-agent");
+        let lin_handle = lin_vcx.update(|window, _| window.window_handle());
+        lin_vcx.simulate_resize(gpui_kit::size(px(PROMPT_WIDTH), px(ASKING_HEIGHT)));
+        draw(lin_vcx);
+        let lin_viewport = lin_vcx.update(|window, _| window.viewport_size());
+        let lin_close = lin_vcx
+            .debug_bounds("caption-close")
+            .expect("Linux CSD approval window must draw caption-close");
+        assert!(lin_close.left() >= px(0.0) && lin_close.right() <= lin_viewport.width);
+        assert_eq!(lin_close.size.width, px(crate::chrome::LINUX_CAPTION_SIZE));
+        assert!(
+            lin_vcx
+                .debug_bounds(crate::chrome::WINDOW_BORDER_ID)
+                .is_some()
+        );
+
+        lin_vcx.simulate_click(lin_close.center(), gpui_kit::Modifiers::default());
+        lin_vcx.run_until_parked();
+        assert!(!cx.update(|cx| cx.windows().contains(&lin_handle)));
+        // Dropping the window drops its reply sender without approving (which
+        // the MCP approval host treats as Deny).
+        assert_eq!(answer.get(), None);
     }
 
     /// A prompt and the answer its reply lands on.

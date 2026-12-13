@@ -197,7 +197,7 @@ impl Render for DocWindow {
                     .into_any_element()
             }
         };
-        div()
+        let root = div()
             .id("document-window")
             .role(gpui_kit::Role::Document)
             .aria_label(self.doc.title())
@@ -236,7 +236,8 @@ impl Render for DocWindow {
             .text_color(theme::text_primary())
             .font_family(theme::SANS)
             .child(strip)
-            .child(body)
+            .child(body);
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 

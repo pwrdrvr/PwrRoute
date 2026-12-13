@@ -351,10 +351,14 @@ their own modules.
   `FRAME.min` holds the toolbar's one row. Window tests drive it
   through `debug_selector`s; the `screens` example draws `help-logs*`.
 - **The strip is the menu bar off macOS (`chrome.rs`, `menu_bar.rs`;
-  design: Windows and Linux Chrome 1a/1b).** Every window with a strip
-  (main, Settings, the importer, first run, Help's) owns a `MenuBar` and
-  draws `chrome::strip`, never its own copy. Only the main window's bar
-  (`MenuBar::entity`) draws titles and takes keys; the others are
+  design: Windows and Linux Chrome 1a/1b).** Every titled window (main,
+  Settings, the importer, first run, onboarding's Preparing, Help's and the
+  MCP approval prompt) opens through `chrome::window_options` (transparent
+  titlebar, unzoomed `(16, 13)` macOS traffic lights, `WindowDecorations::Client`
+  on Linux) and wraps its root in `chrome::window_frame`. Every full window
+  owns a `MenuBar` and draws `chrome::strip`, never its own copy; compact
+  dialogs (`ApprovalWindow`) draw `chrome::bare_strip`. Only the main window's
+  bar (`MenuBar::entity`) draws titles and takes keys; the others are
   `MenuBar::listed`, drawing nothing and taking no Alt, as a Windows app's
   secondary windows have no menu bar, but still named in Window's list.
   This departs from the design's "The Settings window takes the same
@@ -378,10 +382,17 @@ their own modules.
   strip is the drag area and draws minimize, maximize/restore and close as
   `WindowControlArea`s (Windows presses them; titles and buttons `occlude`
   the drag area, and so must anything clickable a window adds to its strip,
-  or Windows takes the press for a drag). Linux keeps the desktop's server-side title bar and its
-  buttons; the design's frameless GNOME strip (1b) is not built yet.
-  `app_menu::install_for(Chrome::Windows | Linux)` draws that strip and
-  installs the Ctrl keymap on a Mac, for the window tests and `screens`.
+  or Windows takes the press for a drag). On Linux every titled window asks
+  for client-side decorations (`WindowDecorations::Client`): when granted
+  (Wayland and composited X11), `chrome::strip` / `bare_strip` handle drag,
+  double-click maximize/restore, right-click window menu and GNOME's 24px
+  circular caption buttons (1b), and `chrome::window_frame` draws the square
+  1px `--border-strong` edge (dropped when maximized or tiled) plus 4px edge
+  and 8px corner resize handles. If the compositor falls back to
+  `Decorations::Server` (non-composited X11 / Xvfb), duplicate buttons and
+  borders are omitted. `app_menu::install_for(Chrome::Windows | Linux)`
+  draws that strip (forcing Linux CSD for previews/tests) and installs the
+  Ctrl keymap on any OS, for the window tests and `screens`.
 - **Log with the `log` macros, never `eprintln!` (`diag_log.rs`).**
   `diag_log::install` (top of `main`) sends PwrRoute's lines, Velopack's and
   GPUI's warnings to `main.log` in `pwrroute_os::log_dir()`
