@@ -9789,6 +9789,10 @@ name = "xtask"
 version = "0.19.1"
 dependencies = [
  "anyhow",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

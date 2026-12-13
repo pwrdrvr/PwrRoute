@@ -1,6 +1,7 @@
 //! Repository tasks: `cargo xtask <task>`. CI runs these same commands, so a
 //! green local run means a green CI run.
 
+mod cpu_budget;
 mod e2e;
 mod linux;
 mod macos;
@@ -138,7 +139,8 @@ fn licenses(check: bool) -> Result<()> {
     // refuses to write to a pipe (to dodge PowerShell's re-encoding).
     let generated = target.join("cargo-about.txt");
     fs::create_dir_all(&target)?;
-    let out = Command::new("cargo")
+    let mut about = Command::new("cargo");
+    about
         .args([
             "about",
             "generate",
@@ -154,7 +156,10 @@ fn licenses(check: bool) -> Result<()> {
             "-o",
         ])
         .arg(&generated)
-        .current_dir(&root)
+        .current_dir(&root);
+    let budget = cpu_budget::resolve_current(&root);
+    cpu_budget::apply_to_command(&mut about, budget.as_ref());
+    let out = about
         .output()
         .context("cargo-about is required: `cargo install --locked cargo-about`")?;
     if !out.status.success() {
@@ -313,6 +318,8 @@ fn cargo(args: &[&str]) -> Result<()> {
 }
 
 pub(crate) fn run(command: &mut Command) -> Result<()> {
+    let budget = cpu_budget::resolve_current(&root());
+    cpu_budget::apply_to_command(command, budget.as_ref());
     let status = command
         .status()
         .with_context(|| format!("could not run {command:?}"))?;

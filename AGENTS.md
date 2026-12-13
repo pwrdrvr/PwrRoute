@@ -104,15 +104,20 @@ Linux checks verify Linux behavior only; macOS and Windows behavior needs
 native verification. Follow `e2e/AGENTS.md` for Desktop E2E prerequisites and
 the default-browser registration restrictions.
 
-Use PwrAgent CPU Reservations when available before substantial local work,
-such as full test suites, heavy builds, or packaging. Discover the local CPU
-pool with `resource_checkout_discover`, cap job parallelism to the pool's
-capacity, and request explicit units matching the capped worker count. Wait
-for the grant before starting and release it when the job exits, including on
-failure. In Code Mode, use `resource_checkout_acquire` and pass its returned
-`releaseAction` to `resource_checkout_action` in `finally`. Run routine work
-directly. If the checkout tools or pool are unavailable, use conservative
-worker limits for substantial local work.
+Before builds, tests, lint, packaging, or benchmarks, reserve CPUs via PwrAgent
+Resources (`resource_checkout_*`) and cap Rust parallelism per
+[docs/local-cpu-checkout.md](docs/local-cpu-checkout.md):
+- **4 CPUs** for focused single-crate checks/tests on a warm `target/`;
+  **`min(8, max(1, capacity - 2))` CPUs** (8 on an 18-core host) for heavy
+  workspace runs (`cargo xtask lint`/`test`/`bundle`, release builds, cold
+  worktrees); full `sharing.capacity` only for exclusive benchmarks.
+- Export `CARGO_BUILD_JOBS=$N RUST_TEST_THREADS=$N RAYON_NUM_THREADS=$N
+  TOKIO_WORKER_THREADS=$N` and `RUSTC_WRAPPER=$(command -v sccache || true)`
+  (outside CI, `cargo xtask` also auto-caps unset vars from
+  `~/.pwragent/runtime/machine-cpu-budgets/*.json`, defaulting to 4 CPUs).
+  Leave `codegen-units` and `RUSTFLAGS` untouched.
+- Wait with `resource_checkout_wait` if queued (never poll) and always release
+  on exit, including on failure. Run lightweight inspection directly.
 
 The [Sandboxer verification process](.agents/skills/sandboxer-verification/SKILL.md)
 and its helpers are **dormant pending a replacement provider**. Preserve the
