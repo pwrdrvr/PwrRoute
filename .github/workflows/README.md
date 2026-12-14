@@ -59,6 +59,12 @@ The required check names are pinned. Renaming the `Typecheck`, `Build` or
 `Typecheck` kept its name from the Electron scaffold; in Rust it is the lint
 chain.
 
+CI and release Typecheck include the cargo-about revision and installer in
+the Rust cache key. After every restore the installer checks Cargo's Git
+source and resolved commit plus the executable checksum before reusing
+`.local/cargo-about`. See [development setup](../../CONTRIBUTING.md#development-setup)
+for the same local install and verification commands.
+
 Each unit and Desktop E2E job runs the full selection with pinned nextest,
 then runs doctests with Cargo. CI compares nextest's executable inventory
 with `cargo test --no-run`, checks each selected test's JUnit identity and

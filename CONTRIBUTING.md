@@ -26,9 +26,20 @@ Python 3.9 or newer for the mocked macOS packaging checks.
 git clone https://github.com/pwrdrvr/PwrRoute.git
 cd PwrRoute
 cargo install --locked cargo-deny@0.20.2
-cargo install --locked --features cli cargo-about@0.9.2
+node scripts/ci/cargo-about.cjs install
 cargo run -p pwrroute-app
 ```
+
+The installer builds [the optimized cargo-about fork](https://github.com/huntharo/cargo-about)
+with Cargo's locked dependencies and the `cli` feature at the commit in
+[cargo-about.rev](scripts/ci/cargo-about.rev).
+Run it again after a pin change or when setting up another worktree.
+`node scripts/ci/cargo-about.cjs check` verifies the Git source, revision and
+installed binary. Both notice generators use the executable in
+`.local/cargo-about/bin` directly, so a global install can stay on your PATH.
+When updating the pin, compare both the workspace and Velopack notices.
+Regenerate `licenses/velopack.txt` first with `scripts/release/velopack-notices.sh`,
+then run `cargo xtask licenses` to include it in the combined notices.
 
 On Linux, install GPUI's system libraries first with
 `scripts/ci/install-linux-deps.sh` (Debian and Ubuntu).

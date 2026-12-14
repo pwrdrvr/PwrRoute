@@ -65,9 +65,9 @@ The lint chain needs Node.js 22 or newer for its dependency-free CI classifier
 tests, Python 3.9+ for mocked macOS packaging/signing checks, plus two cargo tools:
 
 ```bash
-# The versions CI installs; another cargo-about writes different notices.
+# Use the same tools as CI. The cargo-about helper checks the exact Git revision.
 cargo install --locked cargo-deny@0.20.2
-cargo install --locked --features cli cargo-about@0.9.2
+node scripts/ci/cargo-about.cjs install
 ```
 
 ## Common commands
