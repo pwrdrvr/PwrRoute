@@ -67,6 +67,18 @@ pub fn keyboard_only<E: StatefulInteractiveElement>(element: E) -> E {
         .focus_visible(|style| style.border_1().border_color(crate::theme::focus_ring()))
 }
 
+/// Give a repeated row its own segment in the element path, so a label it
+/// shares with a sibling row (a status word, a chip) gets a distinct AccessKit
+/// id. Without it GPUI asserts on the duplicate in debug builds and drops the
+/// node in release builds. A row that already has an id keeps it.
+pub fn keyed(mut row: Div, key: impl Into<ElementId>) -> Div {
+    let id = &mut row.interactivity().element_id;
+    if id.is_none() {
+        *id = Some(key.into());
+    }
+    row
+}
+
 /// A real AccessKit Label, including for text assembled by the app's helpers.
 /// Parent element ids disambiguate repeated rows; content and call site keep
 /// separate labels within one row separate without a global counter.
@@ -296,6 +308,20 @@ mod tests {
                 Some(Role::Button)
             );
         });
+    }
+
+    #[test]
+    fn keyed_rows_get_an_id_and_keep_their_own() {
+        let mut row = keyed(div(), ("row", 1_usize));
+        assert_eq!(
+            row.interactivity().element_id,
+            Some(ElementId::from(("row", 1_usize)))
+        );
+        let mut named = keyed(exposed(div(), Role::Status, "Saved"), ("row", 2_usize));
+        assert_ne!(
+            named.interactivity().element_id,
+            Some(ElementId::from(("row", 2_usize)))
+        );
     }
 
     #[test]
