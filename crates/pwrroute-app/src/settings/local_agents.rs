@@ -752,47 +752,50 @@ fn role_tile(
     selected: bool,
     cx: &mut Context<'_, SettingsWindow>,
 ) -> Button {
-    let permissions = role.permissions.iter().map(|permission| {
-        let (glyph, fill, mark, label, label_color) = match &permission.grant {
-            Grant::Full => (
-                "\u{2713}",
-                style::success_soft(),
-                style::success_text(),
-                permission.tool.clone(),
-                theme::text_secondary(),
-            ),
-            Grant::Partial(limit) => (
-                "~",
-                style::warn_soft(),
-                style::warn_text(),
-                SharedString::from(format!("{} \u{00b7} {limit}", permission.tool)),
-                theme::text_secondary(),
-            ),
-            Grant::None => (
-                "\u{2014}",
-                theme::bg_elevated(),
-                theme::text_subtle(),
-                permission.tool.clone(),
-                theme::text_subtle(),
-            ),
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(12.0))
-                    .rounded(px(3.0))
-                    .bg(fill)
-                    .child(text(glyph, 8.0, 400.0, mark)),
-            )
-            .child(mono(label, 10.5, 500.0, label_color).line_height(px(13.65)))
-    });
+    let permissions = role
+        .permissions
+        .iter()
+        .enumerate()
+        .map(|(row, permission)| {
+            let (glyph, fill, mark, label, label_color) = match &permission.grant {
+                Grant::Full => (
+                    "\u{2713}",
+                    style::success_soft(),
+                    style::success_text(),
+                    permission.tool.clone(),
+                    theme::text_secondary(),
+                ),
+                Grant::Partial(limit) => (
+                    "~",
+                    style::warn_soft(),
+                    style::warn_text(),
+                    SharedString::from(format!("{} \u{00b7} {limit}", permission.tool)),
+                    theme::text_secondary(),
+                ),
+                Grant::None => (
+                    "\u{2014}",
+                    theme::bg_elevated(),
+                    theme::text_subtle(),
+                    permission.tool.clone(),
+                    theme::text_subtle(),
+                ),
+            };
+            // Each grant's glyph repeats down the card, so each row needs its own id.
+            let line = div().flex().items_center().gap(px(7.0));
+            crate::accessibility::keyed(line, ("permission", row))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(12.0))
+                        .rounded(px(3.0))
+                        .bg(fill)
+                        .child(text(glyph, 8.0, 400.0, mark)),
+                )
+                .child(mono(label, 10.5, 500.0, label_color).line_height(px(13.65)))
+        });
     Button::new(("agents-role-card", index))
         .selected(selected)
         .accessibility_label(role.name.clone())

@@ -12,6 +12,11 @@ members = [
     "xtask",
 ]
 
+# GPUI 0.3.10 uses AccessKit's 0.26 API. This backports AccessKit PR 835
+# until GPUI can use accesskit_macos 0.27.2 or newer.
+[patch.crates-io]
+accesskit_macos = { path = "vendor/accesskit_macos" }
+
 [workspace.package]
 # The release version. `cargo xtask release-check` compares it with the tag
 # and CHANGELOG.md, so bump all three together.

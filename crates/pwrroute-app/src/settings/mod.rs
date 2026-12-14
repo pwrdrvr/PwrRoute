@@ -675,7 +675,14 @@ impl SettingsWindow {
                     )
                     .children(trailing),
             )
-            .when(open, |card| card.children(separated(rows)))
+            .when(open, |card| {
+                card.children(
+                    separated(rows)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, row)| crate::accessibility::keyed(row, ("row", index))),
+                )
+            })
     }
 
     fn copy_button(&self, index: usize, content: String, cx: &mut Context<'_, Self>) -> AnyElement {
