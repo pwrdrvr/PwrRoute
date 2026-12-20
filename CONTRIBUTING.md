@@ -65,6 +65,25 @@ The cache requires at least one successful read with this version of the app.
 Rescan refreshes it when access is available; it does not contain raw browser
 indexes, browsing history or credentials. Delete the file to forget it.
 
+### GPUI hot reload
+
+Install the external Dioxus CLI (`dx`) 0.7.10 to match the pinned Subsecond
+version. Quit the running PwrRoute from its app menu before launching, since
+a second instance normally activates the first and exits. To keep it running,
+use a fresh directory for `PWRROUTE_E2E_ROUTER_DIR` and a separate
+`PWRROUTE_MCP_ENDPOINT` for the debug copy (a short socket path on Unix or a
+unique named pipe on Windows).
+
+From the workspace root, run the bare debug app with dry-run routing:
+
+```sh
+dx serve --hot-patch --package pwrroute-app --bin pwrroute --features hot-reload --platform desktop --bundle server --profile pwrroute-hot-reload --codesign false --open false --args=--dry-run
+```
+
+The `pwrroute-hot-reload` profile inherits `dev`. The app's `Render::render`
+edits can update the open window in place. A change in another workspace
+crate may still require a restart.
+
 ## Repository map
 
 - `crates/pwrroute-app` — the GPUI window, tray and first-run window;

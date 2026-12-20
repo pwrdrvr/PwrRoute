@@ -98,7 +98,14 @@ fn main() {
     watch(&manifest, parsed.get(2), parsed.get(3));
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        windows_resources(&manifest);
+        println!("cargo:rerun-if-env-changed=DIOXUS_PRODUCT_NAME");
+        // dx 0.7.10 sets this for its Cargo invocation and links its own
+        // VERSIONINFO and icons. Dioxus.toml supplies PwrRoute's icon there.
+        let dx_hot_reload = std::env::var_os("CARGO_FEATURE_HOT_RELOAD").is_some()
+            && std::env::var_os("DIOXUS_PRODUCT_NAME").is_some();
+        if !dx_hot_reload {
+            windows_resources(&manifest);
+        }
     }
 }
 
