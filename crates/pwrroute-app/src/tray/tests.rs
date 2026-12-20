@@ -1169,3 +1169,295 @@ fn stale_dropdown_close_never_clobbers_newer_dropdown_or_leaves_dead_handle(
         );
     });
 }
+
+#[gpui_kit::test]
+fn tray_dropdown_renders_unique_a11y_label_paths_across_modes_and_unfolded_states(
+    cx: &mut TestAppContext,
+) {
+    let now = SystemTime::now();
+    let mut model = TrayModel::holding_fixture(now);
+    model.is_default_browser = false;
+    model.catching = true;
+    // Duplicate hosts, destinations, and held rows (with distinct dispatch IDs,
+    // as real dispatches have) to stress sibling label IDs.
+    if let Some(mut first_recent) = model.recents.first().cloned() {
+        first_recent.id = pwrroute_router::DispatchId(9_998);
+        model.recents.push(first_recent);
+    }
+    if let Some(mut first_held) = model.held.first().cloned() {
+        first_held.id = pwrroute_router::DispatchId(9_999);
+        model.held.push(first_held);
+    }
+    let first_held_id = model.held.first().map(|h| h.id);
+    let opened = open(model, cx);
+
+    let check = |cx: &mut VisualTestContext, label: &str| {
+        let ((), recorded) = crate::accessibility::record_label_ids(|| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        });
+        assert!(
+            recorded.total > 0,
+            "{label}: expected rendered accessibility labels"
+        );
+        assert!(
+            recorded.duplicates.is_empty(),
+            "{label}: duplicate AccessKit label element-id paths:\n{}",
+            recorded
+                .duplicates
+                .iter()
+                .map(|dup| format!(
+                    "  text={:?} path={:?} first={} dup={}",
+                    dup.content, dup.path, dup.first_caller, dup.duplicate_caller
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    };
+
+    for (label, routing, unfolded, hovered_recent) in [
+        (
+            "holding-default",
+            Routing::Holding(SendScope::All { until: None }),
+            Unfolded::default(),
+            None,
+        ),
+        (
+            "holding-unfolded-lanes",
+            Routing::Holding(SendScope::All { until: None }),
+            Unfolded {
+                destinations: false,
+                held: first_held_id,
+                held_lanes: true,
+            },
+            Some(0),
+        ),
+        (
+            "send-unfolded-destinations",
+            Routing::Sending(SendScope::Next { left: 2, of: 3 }),
+            Unfolded {
+                destinations: true,
+                held: None,
+                held_lanes: false,
+            },
+            Some(0),
+        ),
+        ("paused", Routing::Paused, Unfolded::default(), None),
+        ("active", Routing::Active, Unfolded::default(), None),
+    ] {
+        opened.model.update(opened.cx, |m, cx| {
+            m.routing = routing;
+            cx.notify();
+        });
+        opened.view.update(opened.cx, |view, cx| {
+            view.unfolded = unfolded;
+            view.hovered_recent = hovered_recent;
+            cx.notify();
+        });
+        check(opened.cx, label);
+    }
+}
+
+#[gpui_kit::test]
+fn dropdown_fit_coalesces_resize_bursts_and_cancels_on_dismiss(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::assets::load_fonts(cx));
+    let model = cx.new(|_| TrayModel::fixture(SystemTime::now()));
+    let shared = model.clone();
+    let calls: Rc<std::cell::RefCell<Vec<Pixels>>> = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = calls.clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        Dropdown::new(
+            shared,
+            px(TALL),
+            Rc::new(move |height| record.borrow_mut().push(height)),
+            window,
+            cx,
+        )
+    });
+    // Settle initial height.
+    view.update_in(cx, |this, window, cx| this.fit(window, cx));
+    draw(cx);
+    cx.run_until_parked();
+    if let Some(&h) = calls.borrow().last() {
+        cx.simulate_resize(size(px(WIDTH), h));
+        draw(cx);
+    }
+    calls.borrow_mut().clear();
+
+    // Scaling invariant: N rapid model changes before the executor runs must
+    // coalesce to at most 1 resize call (O(1)), not N redundant OS resizes.
+    for burst in [1_usize, 8, 32] {
+        calls.borrow_mut().clear();
+        for i in 0..burst {
+            model.update(cx, |m, cx| {
+                // Alternate between two modes with different card heights,
+                // ending on Send (which differs from the settled Rules height).
+                m.routing = if i + 1 == burst || i % 2 == 0 {
+                    Routing::Sending(SendScope::Next { left: 2, of: 3 })
+                } else {
+                    Routing::Paused
+                };
+                cx.notify();
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            calls.borrow().len(),
+            1,
+            "burst of {burst} model updates should coalesce to 1 resize, got {:?}",
+            calls.borrow()
+        );
+        // Reset back to Rules and settle.
+        model.update(cx, |m, cx| {
+            m.routing = Routing::Active;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // Bounce-back invariant: changing height and immediately reverting to the
+    // current window height before the executor runs must emit 0 resizes.
+    calls.borrow_mut().clear();
+    model.update(cx, |m, cx| {
+        m.routing = Routing::Sending(SendScope::Next { left: 2, of: 3 });
+        cx.notify();
+    });
+    model.update(cx, |m, cx| {
+        m.routing = Routing::Active;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        calls.borrow().is_empty(),
+        "reverting to current height before poll must cancel pending resize, got {:?}",
+        calls.borrow()
+    );
+
+    // DST dismiss-before-poll invariant: queuing a resize and dismissing the
+    // dropdown before the executor runs must cancel the resize (0 stale calls).
+    calls.borrow_mut().clear();
+    model.update(cx, |m, cx| {
+        m.routing = Routing::Sending(SendScope::Next { left: 2, of: 3 });
+        cx.notify();
+    });
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(
+        calls.borrow().is_empty(),
+        "dismissing dropdown before resize task polls must cancel stale resize, got {:?}",
+        calls.borrow()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn tray_dropdown_lifecycle_dst_converges_without_leaks_or_dead_handles(cx: &mut TestAppContext) {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Click,
+        ExpireGuard,
+        CloseActive,
+        Tick,
+        Drain,
+    }
+
+    let op = prop_oneof![
+        Just(Op::Click),
+        Just(Op::ExpireGuard),
+        Just(Op::CloseActive),
+        Just(Op::Tick),
+        Just(Op::Drain),
+    ];
+    let strategy = proptest::collection::vec(op, 1..16);
+
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        super::install_for_test(TrayModel::fixture(SystemTime::now()), None, cx);
+    });
+
+    let cx = std::cell::RefCell::new(cx);
+    let mut runner = TestRunner::new(Config {
+        failure_persistence: None,
+        ..Config::with_cases(24)
+    });
+    runner
+        .run(&strategy, |ops| {
+            let cx = cx.borrow_mut();
+            // Reset between cases.
+            cx.update(|cx| {
+                for w in cx.windows() {
+                    if let Some(d) = w.downcast::<Dropdown>() {
+                        let _ = d.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+                let tray = cx.global_mut::<Tray>();
+                tray.dropdown = None;
+                tray.dropdown_opening = None;
+                tray.dropdown_closed_at = None;
+            });
+            cx.run_until_parked();
+
+            for step in ops {
+                match step {
+                    Op::Click => cx.update(|cx| {
+                        super::click((0.0, 0.0), (22.0, 22.0), None, cx);
+                    }),
+                    Op::ExpireGuard => cx.update(|cx| {
+                        cx.global_mut::<Tray>().dropdown_closed_at = None;
+                    }),
+                    Op::CloseActive => cx.update(|cx| {
+                        for w in cx.windows() {
+                            if let Some(d) = w.downcast::<Dropdown>() {
+                                let _ = d.update(cx, |this, window, cx| {
+                                    super::dropdown_closed(
+                                        window.window_handle().window_id(),
+                                        this.session.as_ref(),
+                                        cx,
+                                    );
+                                    window.remove_window();
+                                });
+                            }
+                        }
+                    }),
+                    Op::Tick => {
+                        let _ = cx.executor().tick();
+                    }
+                    Op::Drain => cx.run_until_parked(),
+                }
+            }
+            cx.run_until_parked();
+
+            cx.update(|cx| {
+                let live: Vec<_> = cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<Dropdown>())
+                    .collect();
+                let tray = cx.global::<Tray>();
+                prop_assert!(
+                    tray.dropdown_opening.is_none(),
+                    "dropdown_opening must not remain stuck after draining"
+                );
+                prop_assert!(
+                    live.len() <= 1,
+                    "at most one dropdown window may survive after draining, found {}",
+                    live.len()
+                );
+                match (tray.dropdown, live.as_slice()) {
+                    (None, []) => {}
+                    (Some(tracked), [only]) => prop_assert_eq!(tracked, *only),
+                    (tracked, live) => prop_assert!(
+                        false,
+                        "Tray.dropdown ({tracked:?}) diverged from live windows ({live:?})"
+                    ),
+                }
+                Ok(())
+            })
+        })
+        .unwrap();
+}

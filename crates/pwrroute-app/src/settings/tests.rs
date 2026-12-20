@@ -1746,6 +1746,77 @@ fn config_files_warnings_and_sync_conflicts_render_unique_a11y_label_paths(
 }
 
 #[gpui_kit::test]
+fn settings_panes_keep_unique_a11y_label_paths_under_duplicate_data(cx: &mut TestAppContext) {
+    use proptest::test_runner::{Config, TestRunner};
+
+    use super::model::{ImportCandidate, Piece};
+
+    let strategy = (2_usize..=4, 2_usize..=4, 2_usize..=4, 2_usize..=4);
+    let cx = std::cell::RefCell::new(cx);
+    let mut runner = TestRunner::new(Config {
+        failure_persistence: None,
+        ..Config::with_cases(12)
+    });
+    runner
+        .run(
+            &strategy,
+            |(dup_profiles, dup_hosts, dup_pieces, dup_diffs)| {
+                let mut cx = cx.borrow_mut();
+                let (_view, view_cx, _) = settings(&mut cx, |model| {
+                    // Duplicate profile display names within one browser (possible in Chromium).
+                    if let Some(browser) = model.browsers.detected.first_mut() {
+                        browser.profiles = vec!["Work".into(); dup_profiles];
+                    }
+                    // Duplicate shortener hosts from a user's `urlShorteners` config.
+                    model.configuration.short_links.hosts = vec!["t.co".into(); dup_hosts];
+                    // Duplicate pieces inside one import candidate + multi-warning everything_else.
+                    let mut config = fixtures::configuration_everything_else_warnings();
+                    config.short_links = model.configuration.short_links.clone();
+                    config.import = Some(super::model::ImportPlan {
+                        candidates: vec![
+                            ImportCandidate {
+                                importable: true,
+                                summary: vec![Piece::Tag("example.com/*".into()); dup_pieces],
+                            },
+                            ImportCandidate {
+                                importable: false,
+                                summary: vec![
+                                    Piece::Source("() => true".into()),
+                                    Piece::Source("() => true".into()),
+                                ],
+                            },
+                        ],
+                    });
+                    model.configuration = config;
+                    // Duplicate diff lines in a sync conflict.
+                    let mut sync = fixtures::sync_conflict();
+                    if let Some(conflict) = sync.folders[0].conflict.as_mut() {
+                        conflict.differences =
+                            vec!["+ rule 1 example.com/* → Work".into(); dup_diffs];
+                    }
+                    model.sync = sync;
+                });
+
+                for pane in [
+                    Pane::Browsers,
+                    Pane::Configuration,
+                    Pane::ShortLinks,
+                    Pane::Sync,
+                    Pane::LocalAgents,
+                ] {
+                    click(view_cx, pane.nav_id());
+                    assert_unique_a11y_labels(view_cx, &format!("duplicate-data / {pane:?}"));
+                }
+
+                // Close the Settings window before the next proptest case.
+                view_cx.update(|window, _| window.remove_window());
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn opening_settings_coalesces_pending_pane_without_dropping_initial_load(cx: &mut TestAppContext) {
     let requests = Requests::default();
     let recorded = requests.clone();

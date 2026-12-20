@@ -30,8 +30,9 @@ fn hosts_card(this: &SettingsWindow, cx: &mut Context<'_, SettingsWindow>) -> im
     let hosts = short
         .hosts
         .iter()
-        .fold(div().flex().flex_wrap().gap(px(6.0)), |hosts, host| {
-            hosts.child(tag(host.clone()))
+        .enumerate()
+        .fold(div().flex().flex_wrap().gap(px(6.0)), |hosts, (i, host)| {
+            hosts.child(crate::accessibility::keyed(tag(host.clone()), ("host", i)))
         });
     let help = "A Finicky config can set its own list with urlShorteners; an empty list turns \
                 expansion off.";

@@ -422,7 +422,7 @@ fn summary(candidate: &ImportCandidate) -> Div {
 }
 
 fn pieces_row(candidate: &ImportCandidate) -> Div {
-    candidate.summary.iter().fold(
+    candidate.summary.iter().enumerate().fold(
         div()
             .flex_1()
             .min_w_0()
@@ -431,28 +431,41 @@ fn pieces_row(candidate: &ImportCandidate) -> Div {
             .gap(px(4.0))
             .overflow_hidden()
             .when(candidate.importable, Div::flex_wrap),
-        |row, piece| match piece {
-            Piece::Text(words) => row
-                .child(para(words.clone(), 11.5, 400.0, 1.4, theme::text_secondary()).flex_none()),
-            Piece::Tag(pattern) => row.child(tag(pattern.clone())),
-            Piece::Action(action) => row.child(action_tag(action.clone())),
-            Piece::Source(source) => row.child(fn_tag()).child(
-                mono(source.clone(), 10.5, 400.0, theme::text_muted())
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .text_ellipsis(),
-            ),
-            Piece::Aside(words) => row.child(
+        |row, (index, piece)| match piece {
+            Piece::Text(words) => row.child(crate::accessibility::keyed(
+                para(words.clone(), 11.5, 400.0, 1.4, theme::text_secondary()).flex_none(),
+                ("piece", index),
+            )),
+            Piece::Tag(pattern) => row.child(crate::accessibility::keyed(
+                tag(pattern.clone()),
+                ("piece", index),
+            )),
+            Piece::Action(action) => row.child(crate::accessibility::keyed(
+                action_tag(action.clone()),
+                ("piece", index),
+            )),
+            Piece::Source(source) => row
+                .child(crate::accessibility::keyed(fn_tag(), ("piece-fn", index)))
+                .child(crate::accessibility::keyed(
+                    mono(source.clone(), 10.5, 400.0, theme::text_muted())
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .text_ellipsis(),
+                    ("piece", index),
+                )),
+            Piece::Aside(words) => row.child(crate::accessibility::keyed(
                 para(words.clone(), 10.5, 400.0, 1.5, theme::text_subtle())
                     .flex_none()
                     .whitespace_nowrap(),
-            ),
-            Piece::Code(code) => row.child(
+                ("piece", index),
+            )),
+            Piece::Code(code) => row.child(crate::accessibility::keyed(
                 mono(code.clone(), 10.5, 400.0, theme::text_muted())
                     .flex_shrink_1()
                     .min_w_0()
                     .text_ellipsis(),
-            ),
+                ("piece", index),
+            )),
         },
     )
 }

@@ -524,12 +524,15 @@ fn conflict_block(
             format!("Use {}\u{2019}s", conflict.theirs_name).into(),
         )
     };
-    let differences = conflict
-        .differences
-        .iter()
-        .fold(div().flex().flex_col().gap(px(2.0)), |list, line| {
-            list.child(mono(line.clone(), 10.5, 500.0, theme::text_secondary()))
-        });
+    let differences = conflict.differences.iter().enumerate().fold(
+        div().flex().flex_col().gap(px(2.0)),
+        |list, (i, line)| {
+            list.child(crate::accessibility::keyed(
+                mono(line.clone(), 10.5, 500.0, theme::text_secondary()),
+                ("diff", i),
+            ))
+        },
+    );
     let mine_title: SharedString = {
         let here = super::sync_host::here();
         let mut title = here.to_owned();
