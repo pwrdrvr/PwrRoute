@@ -98,6 +98,11 @@ const FRAME: Frame = Frame {
 /// The status bar's hint while a search is active.
 const SEARCH_HINT: &str = "Enter next \u{00b7} Shift-Enter previous \u{00b7} Esc clear";
 
+#[derive(Default)]
+struct OpeningLogs(bool);
+
+impl gpui_kit::Global for OpeningLogs {}
+
 /// Opens the Logs window, or brings it forward.
 pub fn open(cx: &mut App) {
     let existing = cx
@@ -107,21 +112,35 @@ pub fn open(cx: &mut App) {
     if aux_window::activate(existing, cx) {
         return;
     }
+    if cx.try_global::<OpeningLogs>().is_some_and(|open| open.0) {
+        return;
+    }
+    cx.set_global(OpeningLogs(true));
     let path = crate::diag_log::path().map(std::path::Path::to_path_buf);
-    open_window(path, cx);
+    let pending = open_window(path, cx);
+    cx.spawn(async move |cx| {
+        let _ = pending.await;
+        cx.update(|cx| cx.set_global(OpeningLogs(false)));
+    })
+    .detach();
 }
 
 /// A new Logs window over `path` (`None`: there is no log file).
 pub fn open_window(
     path: Option<std::path::PathBuf>,
     cx: &mut App,
-) -> Option<WindowHandle<LogsWindow>> {
-    let handle = aux_window::open(&FRAME, cx, |_, cx| LogsWindow::new(path, cx))?;
-    let _ = handle.update(cx, |view, window, cx| {
-        window.focus(&view.search.focus, cx);
-        view.follow(cx);
-    });
-    Some(handle)
+) -> gpui_kit::Task<Option<WindowHandle<LogsWindow>>> {
+    let pending = aux_window::open(&FRAME, cx, |_, cx| LogsWindow::new(path, cx));
+    cx.spawn(async move |cx| {
+        let handle = pending.await?;
+        cx.update(|cx| {
+            let _ = handle.update(cx, |view, window, cx| {
+                window.focus(&view.search.focus, cx);
+                view.follow(cx);
+            });
+        });
+        Some(handle)
+    })
 }
 
 /// The Logs window.

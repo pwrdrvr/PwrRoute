@@ -479,6 +479,7 @@ fn with_router(opened: &mut Opened<'_>) -> (Router, RouterHandle) {
             config_default: ConfigDefault::default(),
             native: None,
             dropdown: None,
+            dropdown_opening: None,
             dropdown_closed_at: None,
             clock: None,
             seen: None,

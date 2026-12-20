@@ -229,7 +229,7 @@ separate, opt-in setting.
 
 ## Development
 
-PwrRoute is a Cargo workspace on Rust 1.98 (`rust-toolchain.toml`). See
+PwrRoute is a Cargo workspace on Rust 1.100.1 (`rust-toolchain.toml`). See
 [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
 
 ```bash

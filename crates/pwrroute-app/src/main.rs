@@ -452,6 +452,11 @@ pub(crate) fn show_main_window(cx: &mut App) {
     show_main_window_on(None, cx);
 }
 
+#[derive(Default)]
+struct OpeningMainWindow(bool);
+
+impl gpui_kit::Global for OpeningMainWindow {}
+
 /// [`show_main_window`], opening a closed window centered on `display`, or
 /// for `None` on the display [`placement`] picks. An open window stays where
 /// it is.
@@ -467,33 +472,42 @@ pub(crate) fn show_main_window_on(display: Option<DisplayId>, cx: &mut App) {
         cx.activate(true);
         return;
     }
+    if cx
+        .try_global::<OpeningMainWindow>()
+        .is_some_and(|opening| opening.0)
+    {
+        return;
+    }
+    cx.set_global(OpeningMainWindow(true));
     let options = chrome::window_options(
         chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE)
             .min((1000.0, 600.0))
             .display(display),
         cx,
     );
-    let window = cx
-        .open_window(options, |window, cx| {
-            e2e::startup("window");
-            // The strip's default-browser chip follows the OS's answer,
-            // and the theme its appearance.
-            default_browser::watch(window, cx);
-            appearance::watch(window);
-            let view = cx.new(PwrRoute::new);
-            // And the Rules screen follows rules.json.
-            view.update(cx, |this, cx| this.watch_activation(window, cx));
-            view
-        })
-        .expect("open the PwrRoute window");
-    e2e::startup("opened");
-    // The window owns the keyboard from the first frame: Overview's Esc,
-    // and the Rules list's arrows once the reader goes there.
-    let _ = window.update(cx, |this, window, cx| {
-        let focus = this.focus.clone();
-        window.focus(&focus, cx);
+    let pending = cx.open_window(options, |window, cx| {
+        e2e::startup("window");
+        // The strip's default-browser chip follows the OS's answer,
+        // and the theme its appearance.
+        default_browser::watch(window, cx);
+        appearance::watch(window);
+        let view = cx.new(PwrRoute::new);
+        // And the Rules screen follows rules.json.
+        view.update(cx, |this, cx| this.watch_activation(window, cx));
+        view
     });
-    cx.activate(true);
+    aux_window::when_opened(cx, pending, |result, cx| {
+        cx.set_global(OpeningMainWindow(false));
+        let window = result.expect("open the PwrRoute window");
+        e2e::startup("opened");
+        // The window owns the keyboard from the first frame: Overview's Esc,
+        // and the Rules list's arrows once the reader goes there.
+        let _ = window.update(cx, |this, window, cx| {
+            let focus = this.focus.clone();
+            window.focus(&focus, cx);
+        });
+        cx.activate(true);
+    });
 }
 
 #[cfg(test)]

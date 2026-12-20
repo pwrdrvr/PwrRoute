@@ -34,25 +34,55 @@ pub fn activate<V: 'static>(existing: Option<WindowHandle<V>>, cx: &mut App) -> 
     shown
 }
 
+/// Keeps GPUI's async window-open request alive and delivers its result on the
+/// foreground thread.
+pub fn when_opened<V: Render + 'static>(
+    cx: &mut App,
+    pending: gpui_kit::Task<anyhow::Result<WindowHandle<V>>>,
+    complete: impl FnOnce(anyhow::Result<WindowHandle<V>>, &mut App) + 'static,
+) {
+    cx.spawn(async move |cx| {
+        let result = pending.await;
+        cx.update(|cx| complete(result, cx));
+    })
+    .detach();
+}
+
+/// Drives a foreground task to completion in a GPUI test context.
+#[cfg(test)]
+pub fn block<T: 'static>(cx: &mut gpui_kit::TestAppContext, task: gpui_kit::Task<T>) -> T {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let out = slot.clone();
+    cx.spawn(async move |_| {
+        *out.borrow_mut() = Some(task.await);
+    })
+    .detach();
+    cx.run_until_parked();
+    slot.borrow_mut()
+        .take()
+        .expect("foreground task did not complete before parking")
+}
+
 /// Opens a window on the display the user is on (`placement`), in front.
 pub fn open<V: Render + 'static>(
     frame: &Frame,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V,
-) -> Option<WindowHandle<V>> {
+    build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
+) -> gpui_kit::Task<Option<WindowHandle<V>>> {
+    let title = frame.title;
     let options =
         chrome::window_options(WindowSpec::new(frame.title, frame.size).min(frame.min), cx);
-    let handle = cx.open_window(options, |window, cx| cx.new(|cx| build(window, cx)));
-    match handle {
+    let pending = cx.open_window(options, |window, cx| cx.new(|cx| build(window, cx)));
+    cx.spawn(async move |cx| match pending.await {
         Ok(handle) => {
-            cx.activate(true);
+            cx.update(|cx| cx.activate(true));
             Some(handle)
         }
         Err(error) => {
-            log::warn!("could not open the {} window: {error}", frame.title);
+            log::warn!("could not open the {title} window: {error}");
             None
         }
-    }
+    })
 }
 
 /// The strip: brand › Help › `title`. Whatever follows (buttons) goes in

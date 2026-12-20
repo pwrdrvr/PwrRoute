@@ -34,6 +34,7 @@ fn review_a_queued_reopened_pane_keeps_a_reported_error(cx: &mut TestAppContext)
 fn queued_reopened_pane(cx: &mut TestAppContext, error: bool) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let old = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -50,8 +51,9 @@ fn queued_reopened_pane(cx: &mut TestAppContext, error: bool) {
     cx.run_until_parked();
     old.update(cx, |_, window, _| window.remove_window())
         .unwrap();
+    cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     cx.update(|cx| {
-        super::open(cx, Some(Pane::Privacy));
         super::load(
             cx,
             Pane::Privacy,
@@ -132,6 +134,7 @@ fn review_a_successful_sync_action_clears_its_previous_error(cx: &mut TestAppCon
     cx.update(|cx| crate::settings_store::install(store, None, cx));
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Sync)));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     std::fs::create_dir(dir.path().join("settings.json.saving")).unwrap();
     cx.update(|cx| {
@@ -173,6 +176,7 @@ fn review_a_successful_sync_action_clears_its_previous_error(cx: &mut TestAppCon
 fn a_blocked_pane_allows_navigation_and_ignores_invalidated_results(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -222,6 +226,7 @@ fn a_blocked_pane_allows_navigation_and_ignores_invalidated_results(cx: &mut Tes
 fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let old = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -239,6 +244,7 @@ fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) 
     old.update(cx, |_, window, _| window.remove_window())
         .unwrap();
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let replacement = settings_windows(cx)[0];
     let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for count in [232, 343] {
@@ -270,8 +276,9 @@ fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_pane_error_keeps_navigation_available_and_can_be_retried(cx: &mut TestAppContext) {
     install(cx);
+    cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     cx.update(|cx| {
-        super::open(cx, Some(Pane::Privacy));
         super::load_async(
             cx,
             Pane::Privacy,
@@ -387,6 +394,7 @@ fn the_shortcut_opens_settings_once(cx: &mut TestAppContext) {
 fn the_nav_switches_panes(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, None));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     let any: AnyWindowHandle = handle.into();
     let cx = &mut VisualTestContext::from_window(any, cx);
@@ -424,6 +432,7 @@ fn opening_settings_at_a_pane_switches_the_open_window(cx: &mut TestAppContext) 
     install(cx);
     cx.update(|cx| super::open(cx, None));
     cx.update(|cx| super::open(cx, Some(Pane::LocalAgents)));
+    cx.run_until_parked();
     let windows = settings_windows(cx);
     assert_eq!(windows.len(), 1);
     let pane = windows[0]
@@ -451,6 +460,7 @@ fn register_calls_the_callback_and_nothing_else(cx: &mut TestAppContext) {
 fn a_producer_reports_the_os_answer_into_the_open_window(cx: &mut TestAppContext) {
     let requests = install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Browsers)));
+    cx.run_until_parked();
     let handle = settings_windows(cx).remove(0);
     let card = |cx: &mut TestAppContext| {
         handle

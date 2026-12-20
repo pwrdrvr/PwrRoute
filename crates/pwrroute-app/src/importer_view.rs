@@ -358,16 +358,8 @@ fn open_inner(
         display_path(&path, home.as_deref()),
         "Reading config…".into(),
     );
-    show(loading, from_first_run, cx);
-    let Some(window) = importer_window(cx) else {
-        return;
-    };
     let request = Rc::new(());
-    let _ = window.update(cx, |this, _, cx| {
-        this.loading = true;
-        this.request = request.clone();
-        cx.notify();
-    });
+    let opening = show_attempt_with(loading, from_first_run, None, true, request.clone(), cx);
     let result =
         crate::engine_worker::service(cx).once(crate::engine_worker::Lane::Import, move || {
             let mut stamps = crate::engine_worker::primary(Some(&path));
@@ -391,26 +383,34 @@ fn open_inner(
             (model, stamps)
         });
     let task = cx.spawn(async move |cx| {
+        let Ok(Some(window)) = opening.recv().await else {
+            return;
+        };
         if let Ok((mut model, stamps)) = crate::engine_worker::receive(result).await {
-            if !crate::engine_worker::unchanged(&stamps) { model.problem = Some("Config changed while reviewing. Choose the file again to review its current contents.".into()); }
-            let _ = window.update(cx, |this, _, cx| {
-                if Rc::ptr_eq(&this.request, &request) {
-                    this.model = model;
-                    this.loading = false;
-                    cx.notify();
-                }
+            if !crate::engine_worker::unchanged(&stamps) {
+                model.problem = Some(
+                    "Config changed while reviewing. Choose the file again to review its current contents."
+                        .into(),
+                );
+            }
+            cx.update(|cx| {
+                let _ = window.update(cx, |this, _, cx| {
+                    if Rc::ptr_eq(&this.request, &request) {
+                        this.model = model;
+                        this.loading = false;
+                        cx.notify();
+                    }
+                });
             });
         }
     });
     crate::engine_worker::hold(cx, crate::engine_worker::Lane::Import, task);
 }
 
-/// Shows `model` in the importer, opening it when none is open. An open
-/// importer first run was waiting on reports either cancellation or its
-/// already-saved rules and outstanding source error.
-fn show(model: ImportModel, from_first_run: Option<FromFirstRun>, cx: &mut App) {
-    show_attempt(model, from_first_run, None, cx);
-}
+#[derive(Default)]
+struct OpeningImporter(Option<Rc<()>>);
+
+impl gpui_kit::Global for OpeningImporter {}
 
 fn show_attempt(
     model: ImportModel,
@@ -418,13 +418,29 @@ fn show_attempt(
     saved: Option<SavedImport>,
     cx: &mut App,
 ) {
+    let _ = show_attempt_with(model, from_first_run, saved, false, Rc::new(()), cx);
+}
+
+fn show_attempt_with(
+    model: ImportModel,
+    from_first_run: Option<FromFirstRun>,
+    saved: Option<SavedImport>,
+    loading: bool,
+    request: Rc<()>,
+    cx: &mut App,
+) -> async_channel::Receiver<Option<WindowHandle<Importer>>> {
+    let (tx, rx) = async_channel::bounded(1);
     if let Some(from) = &from_first_run {
         *from.session.0.borrow_mut() = saved.clone().map(|saved| (model.clone(), saved));
     }
     if let Some(window) = importer_window(cx) {
+        cx.set_global(OpeningImporter(None));
+        if !loading {
+            crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Import);
+        }
         let _ = window.update(cx, |this, window, cx| {
-            this.request = Rc::new(());
-            this.loading = false;
+            this.request = request;
+            this.loading = loading;
             this.model = model;
             let earlier_outcome = this
                 .saved
@@ -438,7 +454,13 @@ fn show_attempt(
             cx.notify();
         });
         cx.activate(true);
-        return;
+        let _ = tx.try_send(Some(window));
+        return rx;
+    }
+    let token = Rc::new(());
+    cx.set_global(OpeningImporter(Some(token.clone())));
+    if !loading {
+        crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Import);
     }
     let failed = from_first_run.as_ref().map(|from| from.on_done.clone());
     let failed_outcome = saved
@@ -448,27 +470,49 @@ fn show_attempt(
         crate::chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE).min((980.0, 560.0)),
         cx,
     );
-    let opened = cx.open_window(options, |_, cx| {
+    let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
             let mut importer = Importer::new(model, cx);
+            importer.loading = loading;
+            importer.request = request;
             importer.from_first_run = from_first_run;
             importer.saved = saved;
             importer
         })
     });
-    match opened {
+    crate::aux_window::when_opened(cx, opened, move |result, cx| match result {
         Ok(window) => {
+            let current = cx
+                .try_global::<OpeningImporter>()
+                .and_then(|opening| opening.0.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token));
+            if !current {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                let _ = tx.try_send(None);
+                return;
+            }
+            cx.set_global(OpeningImporter(None));
             let _ = window.update(cx, |this, window, cx| window.focus(&this.focus, cx));
             cx.activate(true);
+            let _ = tx.try_send(Some(window));
         }
         // First run would otherwise wait on Importing… for good.
         Err(error) => {
+            if cx
+                .try_global::<OpeningImporter>()
+                .and_then(|opening| opening.0.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token))
+            {
+                cx.set_global(OpeningImporter(None));
+            }
             log::warn!("could not open the importer: {error}");
             if let Some(on_done) = failed {
                 cx.defer(move |cx| on_done(failed_outcome, cx));
             }
+            let _ = tx.try_send(None);
         }
-    }
+    });
+    rx
 }
 
 /// The importer's window.
@@ -2547,7 +2591,8 @@ mod worker_integration_tests {
         let mut model = crate::first_run::FirstRunModel::fixture();
         model.finicky = None;
         model.finicky_rules = Some((source, "Finicky/rules.json".into()));
-        let first = cx.update(|cx| crate::first_run::open(model, hooks.clone(), cx).unwrap());
+        let first = cx.update(|cx| crate::first_run::open(model, hooks.clone(), cx));
+        let first = crate::aux_window::block(cx, first).unwrap();
         {
             let mut visual = gpui_kit::VisualTestContext::from_window(first.into(), cx);
             visual.update(|window, cx| {
@@ -2684,6 +2729,15 @@ mod worker_integration_tests {
         let file = RulesFile::default();
         file.save(&rules_path).unwrap();
         let receipt = SavedRules::new(Some(&rules_path), file);
+        cx.update(|cx| {
+            show_attempt(
+                ImportModel::failed(&config, "initial".into(), String::new()),
+                None,
+                None,
+                cx,
+            );
+        });
+        cx.run_until_parked();
         let (entered, started) = std::sync::mpsc::channel();
         let (send, receive) = std::sync::mpsc::channel();
         let gate = Gate(Some(send));

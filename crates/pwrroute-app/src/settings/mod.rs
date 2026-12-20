@@ -221,9 +221,26 @@ impl Default for SettingsHost {
     }
 }
 
+#[derive(Default)]
+enum WindowState {
+    #[default]
+    Closed,
+    Opening(Option<Pane>),
+    Open(WindowHandle<SettingsWindow>),
+}
+
 /// The open Settings window, if any.
 #[derive(Default)]
-struct OpenWindow(Option<WindowHandle<SettingsWindow>>);
+struct OpenWindow(WindowState);
+
+impl OpenWindow {
+    fn handle(&self) -> Option<WindowHandle<SettingsWindow>> {
+        match self.0 {
+            WindowState::Open(handle) => Some(handle),
+            WindowState::Closed | WindowState::Opening(_) => None,
+        }
+    }
+}
 
 impl Global for OpenWindow {}
 
@@ -239,8 +256,18 @@ pub fn install(cx: &mut App) {
 
 /// Open Settings, or bring the open window forward; `pane` picks a page.
 pub fn open(cx: &mut App, pane: Option<Pane>) {
-    let existing = cx.try_global::<OpenWindow>().and_then(|open| open.0);
-    if let Some(handle) = existing {
+    if matches!(
+        cx.try_global::<OpenWindow>().map(|open| &open.0),
+        Some(WindowState::Opening(_))
+    ) {
+        if let WindowState::Opening(ref mut pending_pane) = cx.global_mut::<OpenWindow>().0
+            && pane.is_some()
+        {
+            *pending_pane = pane;
+        }
+        return;
+    }
+    if let Some(handle) = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) {
         let shown = handle.update(cx, |view, window, cx| {
             if let Some(pane) = pane {
                 view.show(pane, cx);
@@ -252,6 +279,7 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
             return;
         }
     }
+    cx.set_global(OpenWindow(WindowState::Opening(pane)));
     let (model, on_request) = cx.try_global::<SettingsHost>().map_or_else(
         || {
             let host = SettingsHost::default();
@@ -263,7 +291,7 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
         crate::chrome::WindowSpec::new("PwrRoute Settings", WINDOW_SIZE).min(MIN_SIZE),
         cx,
     );
-    let handle = cx.open_window(options, |window, cx| {
+    let pending = cx.open_window(options, move |window, cx| {
         let model = model(window, cx);
         cx.new(|cx| {
             let mut view = SettingsWindow::new(model, on_request, cx);
@@ -273,17 +301,34 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
             view
         })
     });
-    match handle {
+    crate::aux_window::when_opened(cx, pending, move |result, cx| match result {
         Ok(handle) => {
+            let requested_pane = cx.try_global::<OpenWindow>().and_then(|open| match open.0 {
+                WindowState::Opening(requested) => requested,
+                WindowState::Closed | WindowState::Open(_) => None,
+            });
+            cx.set_global(OpenWindow(WindowState::Open(handle)));
             let _ = handle.update(cx, |view, window, cx| {
+                if let Some(pane) = requested_pane
+                    && view.pane != pane
+                {
+                    view.show(pane, cx);
+                }
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
             });
-            cx.set_global(OpenWindow(Some(handle)));
             cx.activate(true);
         }
-        Err(error) => log::warn!("could not open Settings: {error}"),
-    }
+        Err(error) => {
+            if matches!(
+                cx.try_global::<OpenWindow>().map(|open| &open.0),
+                Some(WindowState::Opening(_))
+            ) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
+            log::warn!("could not open Settings: {error}");
+        }
+    });
 }
 
 /// Whether a Settings window is open: a producer that reads files to
@@ -307,7 +352,7 @@ pub fn update(cx: &mut App, edit: impl FnOnce(&mut SettingsModel)) {
 /// [`update`], redrawing only when `edit` says it changed something:
 /// for a producer that reports on a poll.
 pub fn update_if(cx: &mut App, edit: impl FnOnce(&mut SettingsModel) -> Option<()>) {
-    let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+    let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
     if let Some(handle) = open {
         let _ = handle.update(cx, |view, _, cx| {
             if edit(&mut view.model).is_some() {
@@ -324,7 +369,7 @@ pub fn reload(cx: &mut App, pane: Pane) {
 }
 
 fn reload_now(cx: &mut App, pane: Pane) {
-    let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+    let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
     if let Some(handle) = open {
         let _ = handle.update(cx, |view, _, cx| {
             if let Some(load) = view.loads.get_mut(&pane) {
@@ -344,7 +389,7 @@ fn reload_now(cx: &mut App, pane: Pane) {
 
 pub fn problem(cx: &mut App, pane: Pane, problem: String) {
     cx.defer(move |cx| {
-        let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+        let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
         if let Some(handle) = open {
             let _ = handle.update(cx, |view, _, cx| {
                 if let Some(load) = view.loads.get_mut(&pane) {
@@ -425,7 +470,7 @@ fn load_future<T: Send + 'static>(
     produce: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
     apply: impl FnOnce(&mut SettingsModel, T, &mut App) + 'static,
 ) {
-    let Some(handle) = cx.try_global::<OpenWindow>().and_then(|open| open.0) else {
+    let Some(handle) = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) else {
         return;
     };
     let Ok(start) = handle.update(cx, |view, _, _| match view.loads.get_mut(&pane) {
@@ -458,7 +503,7 @@ fn load_future<T: Send + 'static>(
             jobs.0.insert(
                 pane,
                 Some(Box::new(move |cx| {
-                    if cx.try_global::<OpenWindow>().and_then(|open| open.0) == Some(handle) {
+                    if cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) == Some(handle) {
                         let ready = handle
                             .update(cx, |view, _, cx| {
                                 if matches!(view.loads.remove(&pane), Some(PaneLoad::Queued(false)))

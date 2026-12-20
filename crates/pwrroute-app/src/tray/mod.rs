@@ -169,6 +169,11 @@ struct Tray {
         not(target_os = "macos"),
         allow(dead_code, reason = "only macOS has the dropdown")
     )]
+    dropdown_opening: Option<gpui_kit::Task<()>>,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only macOS has the dropdown")
+    )]
     dropdown_closed_at: Option<Instant>,
     /// Ticks every second while a send or a hold has a time left.
     clock: Option<gpui_kit::Task<()>>,
@@ -221,6 +226,7 @@ pub fn install(router: Option<RouterHandle>, cx: &mut App) {
         config_default,
         native,
         dropdown: None,
+        dropdown_opening: None,
         dropdown_closed_at: None,
         clock: None,
         seen: activity::feed(cx).and_then(|feed| newest(feed.read(cx))),
@@ -580,6 +586,10 @@ fn handle(event: TrayEvent, cx: &mut App) {
 #[cfg(target_os = "macos")]
 fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx: &mut App) {
     let tray = cx.global_mut::<Tray>();
+    if tray.dropdown_opening.take().is_some() {
+        tray.dropdown_closed_at = Some(Instant::now());
+        return;
+    }
     if let Some(window) = tray.dropdown.take() {
         tray.dropdown_closed_at = Some(Instant::now());
         let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -626,10 +636,21 @@ fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx
             gpui_kit::px(f32::MAX),
         ),
     };
-    match dropdown::open(model, origin, display, max_height, cx) {
-        Ok(window) => cx.global_mut::<Tray>().dropdown = Some(window),
-        Err(error) => log::warn!("could not open the tray dropdown: {error}"),
-    }
+    let pending = dropdown::open(model, origin, display, max_height, cx);
+    let task = cx.spawn(async move |cx| {
+        let opened = pending.await;
+        cx.update(|cx| {
+            if cx.has_global::<Tray>() {
+                let tray = cx.global_mut::<Tray>();
+                tray.dropdown_opening = None;
+                match opened {
+                    Ok(window) => tray.dropdown = Some(window),
+                    Err(error) => log::warn!("could not open the tray dropdown: {error}"),
+                }
+            }
+        });
+    });
+    cx.global_mut::<Tray>().dropdown_opening = Some(task);
 }
 
 /// A left click on the icon: Windows and Linux open the window, as a
@@ -644,6 +665,7 @@ fn dropdown_closed(cx: &mut App) {
     if cx.has_global::<Tray>() {
         let tray = cx.global_mut::<Tray>();
         tray.dropdown = None;
+        tray.dropdown_opening = None;
         tray.dropdown_closed_at = Some(Instant::now());
     }
 }
@@ -736,6 +758,7 @@ pub fn install_for_test(
         config_default: ConfigDefault::default(),
         native: None,
         dropdown: None,
+        dropdown_opening: None,
         dropdown_closed_at: None,
         clock: None,
         seen: None,
@@ -1180,6 +1203,7 @@ mod target_tests {
                 config_default: ConfigDefault::default(),
                 native: None,
                 dropdown: None,
+                dropdown_opening: None,
                 dropdown_closed_at: None,
                 clock: None,
                 seen: None,

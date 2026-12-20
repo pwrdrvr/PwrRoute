@@ -15,7 +15,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::theme::px;
@@ -1828,7 +1827,7 @@ impl Look<'_> {
 
 /// Text widths for the rows' layout, from the window's text system: a row
 /// shows as many whole pattern tags as fit.
-struct Measure(Arc<WindowTextSystem>);
+struct Measure(Rc<WindowTextSystem>);
 
 impl Measure {
     fn width(&self, text: &str, family: &'static str, css_weight: f32, size: f32) -> f32 {

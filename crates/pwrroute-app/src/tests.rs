@@ -4429,10 +4429,11 @@ fn open_overview(
         cx.add_window_view(|_, cx| PwrRoute::with_store(config, Some(fixture_home()), store, cx));
     let focus = view.read_with(cx, |app, _| app.focus.clone());
     cx.update(|window, cx| window.focus(&focus, cx));
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.installed = fixtures::overview_browsers();
         app.activity.load(records);
         app.overview.status = Some(crate::overview_model::Status::routing());
+        cx.notify();
     });
     draw(cx);
     (view, cx, path)
@@ -4696,8 +4697,9 @@ fn next_link_here_sends_the_next_link_and_back_to_rules_ends_it(cx: &mut TestApp
         fixtures::overview_rules_day(),
     );
     // Read the routing state from the tray, as the app does.
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.overview.status = None;
+        cx.notify();
     });
     draw(cx);
     assert!(
@@ -4768,8 +4770,9 @@ fn the_heros_switch_holds_links_and_back_to_rules_ends_it(cx: &mut TestAppContex
         fixtures::overview_rules(),
         fixtures::overview_rules_day(),
     );
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.overview.status = None;
+        cx.notify();
     });
     draw(cx);
     assert!(
@@ -5971,7 +5974,7 @@ fn open_with_scan<'a>(
     dir: &Path,
 ) -> (Entity<PwrRoute>, &'a mut VisualTestContext) {
     let (view, cx) = open_store(cx, None, fixture_store(dir));
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.installed = fixtures::overview_browsers();
         app.browsers = app
             .installed
@@ -5981,6 +5984,7 @@ fn open_with_scan<'a>(
                 profiles: app.profiles.clone(),
             })
             .collect();
+        cx.notify();
     });
     draw(cx);
     (view, cx)
@@ -6842,14 +6846,13 @@ fn every_titled_window_draws_consistent_chrome_at_min_width(cx: &mut TestAppCont
                 cx,
             )
         });
-        let prep_handle = cx
-            .update(|cx| {
-                use gpui_kit::AppContext as _;
-                cx.open_window(prep_opts, |_, cx| {
-                    cx.new(|cx| crate::onboarding::Preparing::new(cx))
-                })
+        let prep_pending = cx.update(|cx| {
+            use gpui_kit::AppContext as _;
+            cx.open_window(prep_opts, |_, cx| {
+                cx.new(|cx| crate::onboarding::Preparing::new(cx))
             })
-            .expect("open Preparing");
+        });
+        let prep_handle = crate::aux_window::block(cx, prep_pending).expect("open Preparing");
         let prep_vcx = &mut VisualTestContext::from_window(prep_handle.into(), cx);
         assert_window_chrome(prep_vcx, "Preparing(loading)", chrome, 480.0, 260.0, false);
         let _ = prep_handle.update(prep_vcx, |this, _, cx| {

@@ -17,7 +17,7 @@ members = [
 # and CHANGELOG.md, so bump all three together.
 version = "0.20.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100.1"
 license = "MIT"
 repository = "https://github.com/pwrdrvr/PwrRoute"
 authors = ["PwrDrvr LLC"]

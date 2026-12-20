@@ -19,6 +19,8 @@ workspace = true
 anyhow = { workspace = true }
 interprocess = "2.4"
 pwrroute-engine = { workspace = true }
-pwrroute-router = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
+
+[dev-dependencies]
+pwrroute-router = { workspace = true }

@@ -1163,17 +1163,22 @@ pub fn open(
     model: FirstRunModel,
     hooks: FirstRunHooks,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<FirstRun>> {
+) -> gpui_kit::Task<anyhow::Result<WindowHandle<FirstRun>>> {
     let options = crate::chrome::window_options(
         crate::chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE).min((WINDOW_SIZE.0, 560.0)),
         cx,
     );
-    let window = cx.open_window(options, |_, cx| {
+    let pending = cx.open_window(options, move |_, cx| {
         cx.new(|cx| FirstRun::new(model, hooks, cx))
-    })?;
-    window.update(cx, |this, window, cx| window.focus(&this.focus, cx))?;
-    cx.activate(true);
-    Ok(window)
+    });
+    cx.spawn(async move |cx| {
+        let window = pending.await?;
+        cx.update(|cx| {
+            window.update(cx, |this, window, cx| window.focus(&this.focus, cx))?;
+            cx.activate(true);
+            Ok(window)
+        })
+    })
 }
 
 pub struct FirstRun {

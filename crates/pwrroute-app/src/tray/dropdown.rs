@@ -184,14 +184,14 @@ pub fn open(
     display: Option<DisplayId>,
     max_height: Pixels,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Dropdown>> {
+) -> gpui_kit::Task<anyhow::Result<WindowHandle<Dropdown>>> {
     let height = fitted_height(
         model.read(cx),
         Unfolded::default(),
         &cx.text_system().clone(),
         max_height,
     );
-    let window = cx.open_window(
+    let pending = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin,
@@ -209,15 +209,22 @@ pub fn open(
             app_id: Some("pwrroute".to_owned()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Dropdown::new(model, max_height, native_resize(), window, cx)),
-    )?;
-    window.update(cx, |this, window, cx| {
-        window.focus(&this.focus, cx);
-        // GPUI opens the panel with a title bar's style mask: check the
-        // content it ended up with against the card.
-        this.fit(window, cx);
-    })?;
-    Ok(window)
+        move |window, cx| {
+            cx.new(|cx| Dropdown::new(model, max_height, native_resize(), window, cx))
+        },
+    );
+    cx.spawn(async move |cx| {
+        let window = pending.await?;
+        cx.update(|cx| {
+            window.update(cx, |this, window, cx| {
+                window.focus(&this.focus, cx);
+                // GPUI opens the panel with a title bar's style mask: check the
+                // content it ended up with against the card.
+                this.fit(window, cx);
+            })?;
+            Ok(window)
+        })
+    })
 }
 
 /// The tab stops, in order (Incoming Links 2f).

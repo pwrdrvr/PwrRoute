@@ -72,6 +72,11 @@ impl Doc {
     }
 }
 
+#[derive(Default)]
+struct OpeningDocs(Vec<Doc>);
+
+impl gpui_kit::Global for OpeningDocs {}
+
 /// Opens `doc`'s window, or brings it forward.
 pub fn open(doc: Doc, cx: &mut App) {
     let existing = cx.windows().into_iter().find_map(|window| {
@@ -81,12 +86,33 @@ pub fn open(doc: Doc, cx: &mut App) {
     if aux_window::activate(existing, cx) {
         return;
     }
-    open_window(doc, cx);
+    if cx
+        .try_global::<OpeningDocs>()
+        .is_some_and(|opening| opening.0.contains(&doc))
+    {
+        return;
+    }
+    if !cx.has_global::<OpeningDocs>() {
+        cx.set_global(OpeningDocs::default());
+    }
+    cx.global_mut::<OpeningDocs>().0.push(doc);
+    let pending = open_window(doc, cx);
+    cx.spawn(async move |cx| {
+        let _ = pending.await;
+        cx.update(|cx| {
+            if cx.has_global::<OpeningDocs>() {
+                cx.global_mut::<OpeningDocs>()
+                    .0
+                    .retain(|entry| *entry != doc);
+            }
+        });
+    })
+    .detach();
 }
 
 /// A new window for `doc`, for `open` and the tests.
-pub fn open_window(doc: Doc, cx: &mut App) -> Option<WindowHandle<DocWindow>> {
-    aux_window::open(&doc.frame(), cx, |_, cx| DocWindow::new(doc, cx))
+pub fn open_window(doc: Doc, cx: &mut App) -> gpui_kit::Task<Option<WindowHandle<DocWindow>>> {
+    aux_window::open(&doc.frame(), cx, move |_, cx| DocWindow::new(doc, cx))
 }
 
 /// The window's view.

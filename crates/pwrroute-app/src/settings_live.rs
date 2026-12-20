@@ -135,6 +135,9 @@ mod tests {
                 on_request: Rc::new(|request, _, cx| super::handle_request(request, cx)),
             });
             settings::open(cx, Some(settings::Pane::ShortLinks));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             super::handle_request(
                 &settings::model::SettingsRequest::LoadPane(settings::Pane::ShortLinks),
                 cx,
