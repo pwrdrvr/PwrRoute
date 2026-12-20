@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.21.0 - 2026-12-20
+
+- macOS menu bar - Dismissing the menu bar dropdown no longer crashes PwrRoute and stops link routing. Dropdown resize requests are combined, and pending resizes are cancelled when the dropdown closes.
+- Settings accessibility - Repeated labels, browser profile chips, shortener hosts and Cloud Sync conflict lines have distinct accessibility identities, avoiding duplicate nodes when assistive technology is active.
+- UI and dependency maintenance - Updates the GPUI rendering and accessibility stack to gpui-kit 1.0.0 with GPUI Fast, SVG rendering to resvg 0.49, and the Rust toolchain to 1.100.1. Refreshes interprocess communication, HTTP/TLS, XML parsing, public-suffix data, the MCP SDK and the async runtime.
+- Third-party notices - Includes previously omitted ISC license text for bundled ring components in both workspace and Velopack notices.
+
 ## v0.20.0 - 2026-12-13
 
 - Linux windows - Main, Settings, import, setup and agent-approval windows use a consistent title strip with Minimize, Maximize or Restore, Close, dragging and edge resizing when supported by the desktop. Native title bars no longer appear around the custom strip; desktops that supply their own decorations retain those controls. Closing the main window still asks about unsaved rule drafts.
