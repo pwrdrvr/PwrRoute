@@ -34,6 +34,7 @@ fn review_a_queued_reopened_pane_keeps_a_reported_error(cx: &mut TestAppContext)
 fn queued_reopened_pane(cx: &mut TestAppContext, error: bool) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let old = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -50,8 +51,9 @@ fn queued_reopened_pane(cx: &mut TestAppContext, error: bool) {
     cx.run_until_parked();
     old.update(cx, |_, window, _| window.remove_window())
         .unwrap();
+    cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     cx.update(|cx| {
-        super::open(cx, Some(Pane::Privacy));
         super::load(
             cx,
             Pane::Privacy,
@@ -132,6 +134,7 @@ fn review_a_successful_sync_action_clears_its_previous_error(cx: &mut TestAppCon
     cx.update(|cx| crate::settings_store::install(store, None, cx));
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Sync)));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     std::fs::create_dir(dir.path().join("settings.json.saving")).unwrap();
     cx.update(|cx| {
@@ -173,6 +176,7 @@ fn review_a_successful_sync_action_clears_its_previous_error(cx: &mut TestAppCon
 fn a_blocked_pane_allows_navigation_and_ignores_invalidated_results(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -222,6 +226,7 @@ fn a_blocked_pane_allows_navigation_and_ignores_invalidated_results(cx: &mut Tes
 fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let old = settings_windows(cx)[0];
     let (release, wait) = async_channel::bounded(1);
     cx.update(|cx| {
@@ -239,6 +244,7 @@ fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) 
     old.update(cx, |_, window, _| window.remove_window())
         .unwrap();
     cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     let replacement = settings_windows(cx)[0];
     let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for count in [232, 343] {
@@ -270,8 +276,9 @@ fn a_closed_windows_pane_cannot_change_its_replacement(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_pane_error_keeps_navigation_available_and_can_be_retried(cx: &mut TestAppContext) {
     install(cx);
+    cx.update(|cx| super::open(cx, Some(Pane::Privacy)));
+    cx.run_until_parked();
     cx.update(|cx| {
-        super::open(cx, Some(Pane::Privacy));
         super::load_async(
             cx,
             Pane::Privacy,
@@ -387,6 +394,7 @@ fn the_shortcut_opens_settings_once(cx: &mut TestAppContext) {
 fn the_nav_switches_panes(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| super::open(cx, None));
+    cx.run_until_parked();
     let handle = settings_windows(cx)[0];
     let any: AnyWindowHandle = handle.into();
     let cx = &mut VisualTestContext::from_window(any, cx);
@@ -424,6 +432,7 @@ fn opening_settings_at_a_pane_switches_the_open_window(cx: &mut TestAppContext) 
     install(cx);
     cx.update(|cx| super::open(cx, None));
     cx.update(|cx| super::open(cx, Some(Pane::LocalAgents)));
+    cx.run_until_parked();
     let windows = settings_windows(cx);
     assert_eq!(windows.len(), 1);
     let pane = windows[0]
@@ -451,6 +460,7 @@ fn register_calls_the_callback_and_nothing_else(cx: &mut TestAppContext) {
 fn a_producer_reports_the_os_answer_into_the_open_window(cx: &mut TestAppContext) {
     let requests = install(cx);
     cx.update(|cx| super::open(cx, Some(Pane::Browsers)));
+    cx.run_until_parked();
     let handle = settings_windows(cx).remove(0);
     let card = |cx: &mut TestAppContext| {
         handle
@@ -1672,4 +1682,181 @@ fn a_config_the_folder_lacks_is_named_with_where_to_fix_it(cx: &mut TestAppConte
     draw(cx);
     assert!(visible(cx, super::sync::MISSING_CONFIG_ID));
     assert!(!visible(cx, super::sync::USE_CONFIG_ID));
+}
+
+#[gpui_kit::test]
+fn opening_settings_coalesces_pending_pane_without_dropping_initial_load(cx: &mut TestAppContext) {
+    let requests = Requests::default();
+    let recorded = requests.clone();
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        super::install(cx);
+        cx.set_global(SettingsHost {
+            model: Rc::new(|_, _| {
+                let mut model = fixtures::model();
+                model.pending.insert(Pane::Browsers);
+                model.pending.insert(Pane::ShortLinks);
+                model
+            }),
+            on_request: Rc::new(move |request, _, _| recorded.borrow_mut().push(request.clone())),
+        });
+        super::open(cx, Some(Pane::Browsers));
+        super::open(cx, Some(Pane::ShortLinks));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *requests.borrow(),
+        [SettingsRequest::LoadPane(Pane::ShortLinks)],
+        "only the final requested pane should emit LoadPane once OpenWindow is Open"
+    );
+    let handle = settings_windows(cx)[0];
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    click(cx, Pane::Browsers.nav_id());
+    draw(cx);
+    assert_eq!(
+        *requests.borrow(),
+        [
+            SettingsRequest::LoadPane(Pane::ShortLinks),
+            SettingsRequest::LoadPane(Pane::Browsers),
+        ],
+        "switching back to the superseded initial pane must still emit LoadPane"
+    );
+}
+
+#[gpui_kit::test]
+fn settings_open_state_model_handles_close_while_opening_and_coalescing(cx: &mut TestAppContext) {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Open(Option<Pane>),
+        CloseNow,
+        Tick,
+        Drain,
+    }
+
+    let pane = prop_oneof![
+        Just(None),
+        Just(Some(Pane::About)),
+        Just(Some(Pane::Browsers)),
+        Just(Some(Pane::ShortLinks)),
+        Just(Some(Pane::Sync)),
+    ];
+    let op = prop_oneof![
+        pane.prop_map(Op::Open),
+        Just(Op::CloseNow),
+        Just(Op::Tick),
+        Just(Op::Drain),
+    ];
+    let strategy = proptest::collection::vec(op, 1..12);
+
+    let requests = Requests::default();
+    let recorded = requests.clone();
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        super::install(cx);
+        cx.set_global(SettingsHost {
+            model: Rc::new(|_, _| {
+                let mut model = fixtures::model();
+                model.pending.insert(Pane::Browsers);
+                model.pending.insert(Pane::ShortLinks);
+                model.pending.insert(Pane::Sync);
+                model
+            }),
+            on_request: Rc::new(move |request, _, _| recorded.borrow_mut().push(request.clone())),
+        });
+    });
+
+    // Direct regression: closing Settings after `open_window_sync` and before
+    // `when_opened` runs must reset `OpenWindow` to `Closed` (not store a dead
+    // handle in `WindowState::Open`).
+    cx.update(|cx| {
+        super::open(cx, Some(Pane::ShortLinks));
+    });
+    while cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .all(|w| w.downcast::<SettingsWindow>().is_none())
+    }) {
+        assert!(cx.executor().tick(), "expected Settings open_window task");
+    }
+    cx.update(|cx| {
+        for w in cx.windows() {
+            if let Some(s) = w.downcast::<SettingsWindow>() {
+                let _ = s.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            matches!(
+                cx.try_global::<super::OpenWindow>().map(|open| &open.0),
+                None | Some(super::WindowState::Closed)
+            ),
+            "closing Settings before when_opened must reset WindowState to Closed"
+        );
+    });
+
+    let cx = std::cell::RefCell::new(cx);
+    let mut runner = TestRunner::new(Config::with_cases(20));
+    runner
+        .run(&strategy, |ops| {
+            let mut cx = cx.borrow_mut();
+            // Reset between cases.
+            cx.update(|cx| {
+                for w in cx.windows() {
+                    if let Some(s) = w.downcast::<SettingsWindow>() {
+                        let _ = s.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+            });
+            cx.run_until_parked();
+            requests.borrow_mut().clear();
+
+            for step in ops {
+                match step {
+                    Op::Open(pane) => cx.update(|cx| super::open(cx, pane)),
+                    Op::CloseNow => cx.update(|cx| {
+                        for w in cx.windows() {
+                            if let Some(s) = w.downcast::<SettingsWindow>() {
+                                let _ = s.update(cx, |_, window, _| window.remove_window());
+                            }
+                        }
+                    }),
+                    Op::Tick => {
+                        let _ = cx.executor().tick();
+                    }
+                    Op::Drain => cx.run_until_parked(),
+                }
+            }
+            cx.run_until_parked();
+
+            let windows = settings_windows(&mut cx);
+            prop_assert!(windows.len() <= 1, "at most one Settings window may exist");
+            if windows.is_empty() {
+                let is_open_state = cx.update(|cx| {
+                    matches!(
+                        cx.try_global::<super::OpenWindow>().map(|open| &open.0),
+                        Some(super::WindowState::Opening(_))
+                    )
+                });
+                prop_assert!(!is_open_state, "WindowState must not stay stuck in Opening");
+            } else {
+                // Every visible pending pane must have emitted LoadPane.
+                let pane = windows[0].read_with(&**cx, |view, _| view.pane).unwrap();
+                let is_pending = windows[0]
+                    .read_with(&**cx, |view, _| view.model.pending.contains(&pane))
+                    .unwrap();
+                if is_pending {
+                    prop_assert!(
+                        requests.borrow().contains(&SettingsRequest::LoadPane(pane)),
+                        "open pending pane {pane:?} must have emitted LoadPane"
+                    );
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
 }

@@ -804,6 +804,7 @@ fn record_import(
 struct Open {
     window: WindowHandle<FirstRun>,
     _answers: Subscription,
+    _closed: Subscription,
 }
 
 /// Follow only completed snapshots; completion must never start a reread.
@@ -812,6 +813,11 @@ pub fn install(cx: &mut App) {
 }
 
 impl gpui_kit::Global for Open {}
+
+#[derive(Default)]
+struct OpeningFirstRun(bool);
+
+impl gpui_kit::Global for OpeningFirstRun {}
 
 /// Opens first run over the machine's facts, with the Everything else
 /// browser preselected and saved when none was chosen. The default-browser
@@ -830,10 +836,19 @@ pub fn open(cx: &mut App) {
         cx.activate(true);
         return;
     }
-    if let Some(window) = cx.try_global::<Opening>().map(|opening| opening.window) {
-        let _ = window.update(cx, |_, window, cx| {
-            crate::menu_bar::bring_forward(window, cx)
-        });
+    if cx
+        .try_global::<OpeningFirstRun>()
+        .is_some_and(|opening| opening.0)
+    {
+        return;
+    }
+    if let Some(opening) = cx.try_global::<Opening>() {
+        if let Some(window) = opening.window {
+            let _ = window.update(cx, |_, window, cx| {
+                crate::menu_bar::bring_forward(window, cx)
+            });
+            cx.activate(true);
+        }
         return;
     }
     let facts = Facts::probe(cx);
@@ -857,7 +872,7 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
             .resizable(false),
         cx,
     );
-    let Ok(window) = cx.open_window(options, |_, cx| {
+    let pending = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
             cx.on_release(move |_, cx| {
                 if cx
@@ -871,18 +886,46 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
             .detach();
             Preparing::new(cx)
         })
-    }) else {
-        return;
-    };
+    });
+    let open_token = request.clone();
+    crate::aux_window::when_opened(cx, pending, move |opened, cx| match opened {
+        Ok(window) => {
+            if !cx
+                .try_global::<Opening>()
+                .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
+            {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
+            let opening = cx.global_mut::<Opening>();
+            opening.window = Some(window);
+            cx.activate(true);
+            if let Some(error) = crate::browser_scan::error(cx) {
+                let _ = window.update(cx, |view, _, cx| {
+                    view.failure = Some(error);
+                    cx.notify();
+                });
+            }
+        }
+        Err(error) => {
+            log::warn!("could not open the setup preparing window: {error}");
+            if cx
+                .try_global::<Opening>()
+                .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
+            {
+                cx.remove_global::<Opening>();
+                crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Config);
+            }
+        }
+    });
     cx.set_global(Opening {
         request: request.clone(),
-        window,
+        window: None,
         facts,
         config: config.clone(),
         config_ready: config.is_none(),
         stamps: Vec::new(),
     });
-    cx.activate(true);
     if config.is_some() {
         let result =
             crate::engine_worker::service(cx).once(crate::engine_worker::Lane::Config, move || {
@@ -940,7 +983,7 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
 
 struct Opening {
     request: Rc<()>,
-    window: WindowHandle<Preparing>,
+    window: Option<WindowHandle<Preparing>>,
     facts: Facts,
     config: Option<PathBuf>,
     config_ready: bool,
@@ -1032,9 +1075,12 @@ impl Render for Preparing {
 }
 
 fn restart_opening(cx: &mut App) {
-    if let Some(window) = cx.try_global::<Opening>().map(|opening| opening.window) {
+    if let Some(opening) = cx.try_global::<Opening>() {
+        let window = opening.window;
         cx.remove_global::<Opening>();
-        let _ = window.update(cx, |_, window, _| window.remove_window());
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
         open(cx);
     }
 }
@@ -1051,10 +1097,12 @@ fn finish_opening(cx: &mut App) {
         return;
     }
     if let Some(error) = crate::browser_scan::error(cx) {
-        let _ = window.update(cx, |view, _, cx| {
-            view.failure = Some(error);
-            cx.notify();
-        });
+        if let Some(window) = window {
+            let _ = window.update(cx, |view, _, cx| {
+                view.failure = Some(error);
+                cx.notify();
+            });
+        }
         return;
     }
     if !opening.config_ready || crate::browser_scan::is_loading(cx) {
@@ -1065,7 +1113,9 @@ fn finish_opening(cx: &mut App) {
     facts.browsers = choices(crate::browser_scan::apps(cx), &hidden(cx));
     facts.handler = default_browser::state(cx);
     cx.remove_global::<Opening>();
-    let _ = window.update(cx, |_, window, _| window.remove_window());
+    if let Some(window) = window {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
     open_ready(facts, cx);
 }
 
@@ -1088,65 +1138,85 @@ pub fn refresh_browsers(cx: &mut App) {
 }
 
 fn open_ready(facts: Facts, cx: &mut App) {
+    if cx
+        .try_global::<OpeningFirstRun>()
+        .is_some_and(|opening| opening.0)
+    {
+        return;
+    }
+    cx.set_global(OpeningFirstRun(true));
     let model = model(&facts, std::env::home_dir().as_deref());
-    let window = match first_run::open(model, hooks(), cx) {
-        Ok(window) => window,
-        Err(error) => {
-            log::warn!("could not open the first-run window: {error}");
+    let pending = first_run::open(model, hooks(), cx);
+    crate::aux_window::when_opened(cx, pending, |result, cx| {
+        cx.set_global(OpeningFirstRun(false));
+        let window = match result {
+            Ok(window) => window,
+            Err(error) => {
+                log::warn!("could not open the first-run window: {error}");
+                return;
+            }
+        };
+        let opened = window.update(cx, |view, window, cx| {
+            view.preselect(cx);
+            default_browser::watch(window, cx);
+            // Back from System Settings: read the profiles again. Not on the
+            // window's first activation, which follows the scan it opened with.
+            let left = std::cell::Cell::new(false);
+            cx.observe_window_activation(window, move |view, window, cx| {
+                if !window.is_window_active() {
+                    left.set(true);
+                } else if left.replace(false) {
+                    view.recheck_access(false, cx);
+                }
+            })
+            .detach();
+        });
+        if opened.is_err() {
             return;
         }
-    };
-    let _ = window.update(cx, |view, window, cx| {
-        view.preselect(cx);
-        default_browser::watch(window, cx);
-        // Back from System Settings: read the profiles again. Not on the
-        // window's first activation, which follows the scan it opened with.
-        let left = std::cell::Cell::new(false);
-        cx.observe_window_activation(window, move |view, window, cx| {
-            if !window.is_window_active() {
-                left.set(true);
-            } else if left.replace(false) {
-                view.recheck_access(false, cx);
-            }
-        })
-        .detach();
-    });
-    let answers = default_browser::registrar(cx).map(|registrar| {
-        cx.observe(&registrar, move |registrar, cx| {
-            let (state, waiting) = {
-                let registrar = registrar.read(cx);
-                (registrar.state.clone(), registrar.waiting())
-            };
-            let _ = window.update(cx, |view, _, cx| {
-                view.set_default_state(&state, waiting, cx);
-            });
-            if state.is_default() {
+        let answers = default_browser::registrar(cx).map(|registrar| {
+            cx.observe(&registrar, move |registrar, cx| {
+                let (state, waiting) = {
+                    let registrar = registrar.read(cx);
+                    (registrar.state.clone(), registrar.waiting())
+                };
+                let _ = window.update(cx, |view, _, cx| {
+                    view.set_default_state(&state, waiting, cx);
+                });
+                if state.is_default() {
+                    mark_completed(pwrroute_os::data_dir().as_deref());
+                }
+            })
+        });
+        let closed = cx.on_window_closed(move |cx, id| {
+            #[cfg(test)]
+            ON_WINDOW_CLOSED_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let open = cx.try_global::<Open>().map(|open| open.window.window_id());
+            if open == Some(id) {
+                crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Onboarding);
+                cx.remove_global::<Open>();
                 mark_completed(pwrroute_os::data_dir().as_deref());
             }
-        })
+        });
+        cx.set_global(Open {
+            window,
+            _answers: answers.unwrap_or_else(|| Subscription::new(|| {})),
+            _closed: closed,
+        });
+        let id = window.window_id();
+        default_browser::follow_while(
+            move |cx| {
+                cx.try_global::<Open>()
+                    .is_some_and(|open| open.window.window_id() == id)
+            },
+            cx,
+        );
     });
-    cx.on_window_closed(move |cx, id| {
-        let open = cx.try_global::<Open>().map(|open| open.window.window_id());
-        if open == Some(id) {
-            crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Onboarding);
-            cx.remove_global::<Open>();
-            mark_completed(pwrroute_os::data_dir().as_deref());
-        }
-    })
-    .detach();
-    cx.set_global(Open {
-        window,
-        _answers: answers.unwrap_or_else(|| Subscription::new(|| {})),
-    });
-    let id = window.window_id();
-    default_browser::follow_while(
-        move |cx| {
-            cx.try_global::<Open>()
-                .is_some_and(|open| open.window.window_id() == id)
-        },
-        cx,
-    );
 }
+
+#[cfg(test)]
+static ON_WINDOW_CLOSED_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {
@@ -1193,8 +1263,9 @@ mod tests {
             });
             hooks.on_reread =
                 Rc::new(|_| panic!("completion must consume the snapshot, never rescan"));
-            first_run::open(FirstRunModel::default(), hooks, cx).unwrap()
+            first_run::open(FirstRunModel::default(), hooks, cx)
         });
+        let window = crate::aux_window::block(cx, window).unwrap();
         let detected = |blocked| crate::browser_scan::DetectedApp {
             name: "Fixture Browser".into(),
             bundle_id: None,
@@ -1351,7 +1422,8 @@ mod tests {
             no_source(),
             Rc::new(|_, _| {}),
         );
-        let window = cx.update(|cx| first_run::open(FirstRunModel::fixture(), hooks, cx).unwrap());
+        let pending = cx.update(|cx| first_run::open(FirstRunModel::fixture(), hooks, cx));
+        let window = crate::aux_window::block(cx, pending).unwrap();
         let mut view = VisualTestContext::from_window(window.into(), cx);
         press(&mut view, "first-run-keep");
         assert_eq!(
@@ -1405,7 +1477,8 @@ mod tests {
             Rc::new(crate::importer_view::set_source_and_show),
             Rc::new(|_, _| {}),
         );
-        let window = cx.update(|cx| first_run::open(FirstRunModel::fixture(), hooks, cx).unwrap());
+        let pending = cx.update(|cx| first_run::open(FirstRunModel::fixture(), hooks, cx));
+        let window = crate::aux_window::block(cx, pending).unwrap();
         let mut view = VisualTestContext::from_window(window.into(), cx);
         press(&mut view, "first-run-dont-use");
         assert_eq!(
@@ -2556,7 +2629,11 @@ mod tests {
             assert!(crate::settings_store::store(cx).is_none());
         });
         cx.run_until_parked();
-        let window = cx.update(|cx| cx.global::<Opening>().window);
+        let window = cx.update(|cx| {
+            cx.global::<Opening>()
+                .window
+                .expect("Preparing window open")
+        });
         let _ = window.update(cx, |view, window, _| {
             assert!(view.failure.is_none());
             window.remove_window();
@@ -2671,7 +2748,13 @@ mod tests {
                     .is_some_and(|opening| Rc::ptr_eq(&opening.request, &original)),
                 "the old review survived its dependency change"
             );
-            if let Some(window) = cx.try_global::<Opening>().map(|opening| opening.window) {
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            if let Some(window) = cx
+                .try_global::<Opening>()
+                .and_then(|opening| opening.window)
+            {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
             }
         });
@@ -2729,5 +2812,119 @@ mod tests {
     fn review_regression_preparing_is_a_dock_window(cx: &mut TestAppContext) {
         cx.add_window_view(|_, cx| Preparing::new(cx));
         cx.update(|cx| assert!(crate::dock::has_dock_window(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn removing_opening_while_preparing_is_pending_closes_stale_window(cx: &mut TestAppContext) {
+        let (_release, wait) =
+            async_channel::bounded::<Result<Vec<crate::browser_scan::DetectedApp>, String>>(1);
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            crate::browser_scan::install(
+                pwrroute_browsers::Env::fixture(
+                    pwrroute_browsers::Platform::current(),
+                    std::env::temp_dir(),
+                ),
+                cx,
+            );
+            crate::browser_scan::set_test_producer(
+                cx,
+                std::sync::Arc::new(move || {
+                    let wait = wait.clone();
+                    Box::pin(async move {
+                        wait.recv()
+                            .await
+                            .unwrap_or_else(|_| Err("cancelled".into()))
+                    })
+                }),
+            );
+            install(cx);
+            let _ = crate::browser_scan::apps(cx);
+            let mut facts = facts();
+            facts.finicky = None;
+            facts.browsers.clear();
+            prepare(facts, None, cx);
+            // Simulate finish_opening / restart_opening removing Opening
+            // before Preparing's when_opened callback has settled.
+            assert!(cx.has_global::<Opening>());
+            cx.remove_global::<Opening>();
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                cx.windows()
+                    .into_iter()
+                    .all(|window| window.downcast::<Preparing>().is_none()),
+                "stale Preparing window must be closed, not orphaned"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn replaying_onboarding_does_not_leak_window_closed_listeners(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::assets::load_fonts(cx));
+        let mut counts = Vec::new();
+        for replays in [2usize, 4, 8] {
+            for _ in 0..replays {
+                let mut f = facts();
+                f.finicky = None;
+                cx.update(|cx| open_ready(f, cx));
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    for w in cx.windows() {
+                        if let Some(fr) = w.downcast::<FirstRun>() {
+                            let _ = fr.update(cx, |_, window, _| window.remove_window());
+                        }
+                    }
+                });
+                cx.run_until_parked();
+            }
+            // Open and close one unrelated window and count how many
+            // onboarding `on_window_closed` listeners still fire.
+            ON_WINDOW_CLOSED_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+            let (_, dummy) = cx.add_window_view(|_, cx| Preparing::new(cx));
+            dummy.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            counts.push(ON_WINDOW_CLOSED_CALLS.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        assert_eq!(
+            counts,
+            vec![0, 0, 0],
+            "closed onboarding windows must not accumulate app-wide on_window_closed listeners: {counts:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_first_run_before_when_opened_does_not_leak_open_global(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            let mut f = facts();
+            f.finicky = None;
+            open_ready(f, cx);
+        });
+        // Single-step until `open_window_sync` creates `FirstRun`, BEFORE
+        // `open_ready`'s `when_opened` runs.
+        while cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .all(|w| w.downcast::<FirstRun>().is_none())
+        }) {
+            assert!(cx.executor().tick(), "expected open_window task to run");
+        }
+        cx.update(|cx| {
+            let fr = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<FirstRun>())
+                .expect("FirstRun window created");
+            let _ = fr.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                !cx.has_global::<Open>(),
+                "closing FirstRun before when_opened must not leave a dead Open global"
+            );
+        });
     }
 }

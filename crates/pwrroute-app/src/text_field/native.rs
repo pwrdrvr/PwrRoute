@@ -383,7 +383,7 @@ pub(super) fn text_nodes(element: Stateful<Div>, field: &TextField) -> Stateful<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Render, TestAppContext};
+    use gpui_kit::{IntoElement, Render, TestAppContext};
 
     struct Editor {
         field: TextField,

@@ -4429,10 +4429,11 @@ fn open_overview(
         cx.add_window_view(|_, cx| PwrRoute::with_store(config, Some(fixture_home()), store, cx));
     let focus = view.read_with(cx, |app, _| app.focus.clone());
     cx.update(|window, cx| window.focus(&focus, cx));
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.installed = fixtures::overview_browsers();
         app.activity.load(records);
         app.overview.status = Some(crate::overview_model::Status::routing());
+        cx.notify();
     });
     draw(cx);
     (view, cx, path)
@@ -4696,8 +4697,9 @@ fn next_link_here_sends_the_next_link_and_back_to_rules_ends_it(cx: &mut TestApp
         fixtures::overview_rules_day(),
     );
     // Read the routing state from the tray, as the app does.
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.overview.status = None;
+        cx.notify();
     });
     draw(cx);
     assert!(
@@ -4768,8 +4770,9 @@ fn the_heros_switch_holds_links_and_back_to_rules_ends_it(cx: &mut TestAppContex
         fixtures::overview_rules(),
         fixtures::overview_rules_day(),
     );
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.overview.status = None;
+        cx.notify();
     });
     draw(cx);
     assert!(
@@ -5971,7 +5974,7 @@ fn open_with_scan<'a>(
     dir: &Path,
 ) -> (Entity<PwrRoute>, &'a mut VisualTestContext) {
     let (view, cx) = open_store(cx, None, fixture_store(dir));
-    view.update(cx, |app, _| {
+    view.update(cx, |app, cx| {
         app.installed = fixtures::overview_browsers();
         app.browsers = app
             .installed
@@ -5981,6 +5984,7 @@ fn open_with_scan<'a>(
                 profiles: app.profiles.clone(),
             })
             .collect();
+        cx.notify();
     });
     draw(cx);
     (view, cx)
@@ -6842,14 +6846,13 @@ fn every_titled_window_draws_consistent_chrome_at_min_width(cx: &mut TestAppCont
                 cx,
             )
         });
-        let prep_handle = cx
-            .update(|cx| {
-                use gpui_kit::AppContext as _;
-                cx.open_window(prep_opts, |_, cx| {
-                    cx.new(|cx| crate::onboarding::Preparing::new(cx))
-                })
+        let prep_pending = cx.update(|cx| {
+            use gpui_kit::AppContext as _;
+            cx.open_window(prep_opts, |_, cx| {
+                cx.new(|cx| crate::onboarding::Preparing::new(cx))
             })
-            .expect("open Preparing");
+        });
+        let prep_handle = crate::aux_window::block(cx, prep_pending).expect("open Preparing");
         let prep_vcx = &mut VisualTestContext::from_window(prep_handle.into(), cx);
         assert_window_chrome(prep_vcx, "Preparing(loading)", chrome, 480.0, 260.0, false);
         let _ = prep_handle.update(prep_vcx, |this, _, cx| {
@@ -8642,4 +8645,199 @@ fn review_regression_example_commands_are_bounded_and_finish_in_order(cx: &mut T
             .examples
             .contains(&"https://tickets.example.com/save-39".to_owned())
     );
+}
+
+#[gpui_kit::test]
+fn closed_main_window_runs_navigation_and_handles_quit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        crate::tray::show_screen(Screen::Activity, cx);
+    });
+    cx.run_until_parked();
+    let main = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<PwrRoute>())
+            .expect("main window opened asynchronously")
+    });
+    assert_eq!(
+        main.read_with(cx, |app, _| app.screen).unwrap(),
+        Screen::Activity,
+        "show_screen must navigate once the closed main window opens"
+    );
+    main.update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    // Opening the main window while quitting must log cleanly without panicking.
+    cx.update(|cx| {
+        cx.quit();
+        crate::show_main_window_on(None, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn overlapping_show_main_window_and_preserves_fifo_order(cx: &mut TestAppContext) {
+    let order = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
+    let o1 = order.clone();
+    let o2 = order.clone();
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        crate::show_main_window_and(
+            None,
+            move |app, window, cx| {
+                o1.borrow_mut().push(1);
+                app.navigate(Screen::Activity, window, cx);
+            },
+            cx,
+        );
+    });
+    // Single-step until `open_window_sync` creates the window, BEFORE
+    // `when_opened` runs action 1.
+    while cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .all(|w| w.downcast::<PwrRoute>().is_none())
+    }) {
+        assert!(cx.executor().tick(), "expected open_window task to run");
+    }
+    cx.update(|cx| {
+        crate::show_main_window_and(
+            None,
+            move |app, window, cx| {
+                o2.borrow_mut().push(2);
+                app.navigate(Screen::Rules, window, cx);
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *order.borrow(),
+        vec![1, 2],
+        "queued main-window actions must execute in strict FIFO order"
+    );
+    let mains: Vec<_> = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<PwrRoute>())
+            .collect()
+    });
+    assert_eq!(mains.len(), 1, "at most one main window may open");
+    assert_eq!(
+        mains[0].read_with(cx, |app, _| app.screen).unwrap(),
+        Screen::Rules,
+        "later navigation must win over earlier queued navigation"
+    );
+}
+
+#[gpui_kit::test]
+fn show_main_window_state_model_matches_oracle(cx: &mut TestAppContext) {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Show,
+        Navigate(Screen),
+        Close,
+        Tick,
+        Drain,
+    }
+
+    let op = prop_oneof![
+        Just(Op::Show),
+        Just(Op::Navigate(Screen::Overview)),
+        Just(Op::Navigate(Screen::Rules)),
+        Just(Op::Navigate(Screen::TestLink)),
+        Just(Op::Navigate(Screen::Activity)),
+        Just(Op::Close),
+        Just(Op::Tick),
+        Just(Op::Drain),
+    ];
+    let strategy = proptest::collection::vec(op, 1..14);
+
+    cx.update(|cx| crate::assets::load_fonts(cx));
+    let mut runner = TestRunner::new(Config::with_cases(24));
+    runner
+        .run(&strategy, |ops| {
+            // Reset any open main window before each case.
+            cx.update(|cx| {
+                for w in cx.windows() {
+                    if let Some(main) = w.downcast::<PwrRoute>() {
+                        let _ = main.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+            });
+            cx.run_until_parked();
+
+            let mut expected_open = false;
+            let mut expected_screen: Option<Screen> = None;
+            let mut next_seq: usize = 0;
+            let mut expected_log: Vec<usize> = Vec::new();
+            let actual_log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
+
+            for step in ops {
+                match step {
+                    Op::Show => {
+                        cx.update(|cx| crate::show_main_window_on(None, cx));
+                        expected_open = true;
+                    }
+                    Op::Navigate(screen) => {
+                        let seq = next_seq;
+                        next_seq += 1;
+                        expected_log.push(seq);
+                        expected_open = true;
+                        expected_screen = Some(screen);
+                        let log = actual_log.clone();
+                        cx.update(|cx| {
+                            crate::show_main_window_and(
+                                None,
+                                move |app, window, cx| {
+                                    log.borrow_mut().push(seq);
+                                    app.navigate(screen, window, cx);
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                    Op::Close => {
+                        cx.run_until_parked();
+                        cx.update(|cx| {
+                            for w in cx.windows() {
+                                if let Some(main) = w.downcast::<PwrRoute>() {
+                                    let _ = main.update(cx, |_, window, _| window.remove_window());
+                                }
+                            }
+                        });
+                        cx.run_until_parked();
+                        expected_open = false;
+                        expected_screen = None;
+                    }
+                    Op::Tick => {
+                        let _ = cx.executor().tick();
+                    }
+                    Op::Drain => {
+                        cx.run_until_parked();
+                    }
+                }
+            }
+            cx.run_until_parked();
+
+            let mains: Vec<_> = cx.update(|cx| {
+                cx.windows()
+                    .into_iter()
+                    .filter_map(|window| window.downcast::<PwrRoute>())
+                    .collect()
+            });
+            prop_assert_eq!(mains.len(), usize::from(expected_open));
+            let recorded_log = actual_log.borrow().clone();
+            prop_assert_eq!(recorded_log, expected_log);
+            if let Some(screen) = expected_screen {
+                prop_assert_eq!(mains[0].read_with(cx, |app, _| app.screen).unwrap(), screen);
+            }
+            Ok(())
+        })
+        .unwrap();
 }

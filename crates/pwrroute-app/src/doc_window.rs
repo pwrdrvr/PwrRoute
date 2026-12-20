@@ -72,6 +72,11 @@ impl Doc {
     }
 }
 
+#[derive(Default)]
+struct OpeningDocs(Vec<(Doc, Rc<()>)>);
+
+impl gpui_kit::Global for OpeningDocs {}
+
 /// Opens `doc`'s window, or brings it forward.
 pub fn open(doc: Doc, cx: &mut App) {
     let existing = cx.windows().into_iter().find_map(|window| {
@@ -81,12 +86,52 @@ pub fn open(doc: Doc, cx: &mut App) {
     if aux_window::activate(existing, cx) {
         return;
     }
-    open_window(doc, cx);
+    if cx
+        .try_global::<OpeningDocs>()
+        .is_some_and(|opening| opening.0.iter().any(|(entry, _)| *entry == doc))
+    {
+        return;
+    }
+    if !cx.has_global::<OpeningDocs>() {
+        cx.set_global(OpeningDocs::default());
+    }
+    let token = Rc::new(());
+    cx.global_mut::<OpeningDocs>().0.push((doc, token.clone()));
+    let created_token = token.clone();
+    let pending = open_window_on_create(doc, Some(created_token), cx);
+    cx.spawn(async move |cx| {
+        let _ = pending.await;
+        cx.update(|cx| {
+            if cx.has_global::<OpeningDocs>() {
+                cx.global_mut::<OpeningDocs>()
+                    .0
+                    .retain(|(_, entry)| !Rc::ptr_eq(entry, &token));
+            }
+        });
+    })
+    .detach();
 }
 
-/// A new window for `doc`, for `open` and the tests.
-pub fn open_window(doc: Doc, cx: &mut App) -> Option<WindowHandle<DocWindow>> {
-    aux_window::open(&doc.frame(), cx, |_, cx| DocWindow::new(doc, cx))
+/// A new window for `doc`, clearing its `OpeningDocs` marker as soon as
+/// `open_window_sync` constructs the view.
+fn open_window_on_create(
+    doc: Doc,
+    token: Option<Rc<()>>,
+    cx: &mut App,
+) -> gpui_kit::Task<Option<WindowHandle<DocWindow>>> {
+    aux_window::open(&doc.frame(), cx, move |_, cx| {
+        // Once `open_window_sync` constructs the view, the window is in
+        // `cx.windows()` (which handles deduplication), so clear the pending
+        // marker immediately and never block an immediate close + reopen.
+        if let Some(token) = token
+            && cx.has_global::<OpeningDocs>()
+        {
+            cx.global_mut::<OpeningDocs>()
+                .0
+                .retain(|(_, entry)| !Rc::ptr_eq(entry, &token));
+        }
+        DocWindow::new(doc, cx)
+    })
 }
 
 /// The window's view.
@@ -685,5 +730,44 @@ mod tests {
                 .iter()
                 .all(|line| line.chars().count() <= WRAP_COLUMNS)
         );
+    }
+
+    #[gpui_kit::test]
+    fn closing_doc_while_opening_allows_immediate_reopen(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            open(Doc::License, cx);
+        });
+        // Single-step until `open_window_sync` creates the window, BEFORE
+        // `open`'s async task clears `OpeningDocs`.
+        while cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .all(|w| w.downcast::<DocWindow>().is_none())
+        }) {
+            assert!(cx.executor().tick(), "expected open_window task to run");
+        }
+        cx.update(|cx| {
+            let win = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<DocWindow>())
+                .expect("doc window created");
+            let _ = win.update(cx, |_, window, _| window.remove_window());
+            open(Doc::License, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let count = cx
+                .windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<DocWindow>())
+                .filter(|w| w.read(cx).is_ok_and(|v| v.doc == Doc::License))
+                .count();
+            assert_eq!(
+                count, 1,
+                "immediate reopen after close-while-opening must succeed"
+            );
+        });
     }
 }

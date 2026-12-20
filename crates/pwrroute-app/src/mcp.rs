@@ -278,9 +278,17 @@ struct DoorGlobal(Rc<RefCell<Door>>);
 
 impl Global for DoorGlobal {}
 
-/// The approval windows open now, by prompt id.
+enum PromptWindow {
+    Opening {
+        client_name: String,
+        closed_by_server: bool,
+    },
+    Open(WindowHandle<ApprovalWindow>),
+}
+
+/// The approval windows open (or opening) now, by prompt id.
 #[derive(Default)]
-struct Prompts(HashMap<String, WindowHandle<ApprovalWindow>>);
+struct Prompts(HashMap<String, PromptWindow>);
 
 impl Global for Prompts {}
 
@@ -670,16 +678,13 @@ pub fn handle_settings_request(request: &SettingsRequest, cx: &mut App) -> bool 
             refresh_settings(cx);
         }
         SettingsRequest::OpenActivity => {
-            crate::show_main_window(cx);
-            let main = cx
-                .windows()
-                .into_iter()
-                .find_map(|window| window.downcast::<crate::app::PwrRoute>());
-            if let Some(window) = main {
-                let _ = window.update(cx, |view, window, cx| {
+            crate::show_main_window_and(
+                None,
+                |view, window, cx| {
                     view.navigate(crate::app::Screen::Activity, window, cx);
-                });
-            }
+                },
+                cx,
+            );
         }
         SettingsRequest::NewCustomRole => {
             log::warn!("local agents: custom roles are not built yet");
@@ -743,14 +748,28 @@ fn prompt_title(request: &ApprovalRequest) -> String {
 }
 
 fn open_prompt(request: ApprovalRequest, reply: ApprovalReply, cx: &mut App) {
-    // Any window still up for this client gives way to its new prompt, so
-    // two windows never share a title. One still asking belongs to a prompt
-    // the server has already closed: its reply is no answer now.
-    let open: Vec<WindowHandle<ApprovalWindow>> = cx
-        .try_global::<Prompts>()
-        .map(|prompts| prompts.0.values().copied().collect())
-        .unwrap_or_default();
-    for handle in open {
+    // Any window still up (or opening) for this client gives way to its new
+    // prompt, so two windows never share a title. One still asking belongs to
+    // a prompt the server has already closed: its reply is no answer now.
+    if cx.has_global::<Prompts>() {
+        cx.update_global::<Prompts, _>(|prompts, _| {
+            prompts.0.retain(|_, entry| match entry {
+                PromptWindow::Opening { client_name, .. } => *client_name != request.client_name,
+                PromptWindow::Open(_) => true,
+            });
+        });
+    } else {
+        cx.set_global(Prompts::default());
+    }
+    // Scan live windows too so an Opening window already created by
+    // `open_window_sync` is closed immediately and never coexists with the new
+    // prompt under the same title.
+    let existing: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<ApprovalWindow>())
+        .collect();
+    for handle in existing {
         let _ = handle.update(cx, |this, window, _| {
             if this.request.client_name == request.client_name {
                 this.reply = None;
@@ -762,6 +781,15 @@ fn open_prompt(request: ApprovalRequest, reply: ApprovalReply, cx: &mut App) {
     let id = request.id.clone();
     let client = request.client_name.clone();
     let title = prompt_title(&request);
+    cx.update_global::<Prompts, _>(|prompts, _| {
+        prompts.0.insert(
+            id.clone(),
+            PromptWindow::Opening {
+                client_name: client.clone(),
+                closed_by_server: false,
+            },
+        );
+    });
     // On macOS the panel shows over everything without taking the keyboard:
     // an agent asks while the person types in its terminal, and Return there
     // must not reach Allow. A click makes it key. Elsewhere the window must
@@ -774,42 +802,102 @@ fn open_prompt(request: ApprovalRequest, reply: ApprovalReply, cx: &mut App) {
             .focus(PROMPT_KIND == WindowKind::Normal),
         cx,
     );
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         cx.new(|cx| ApprovalWindow::new(request, reply, window, cx))
     });
-    match opened {
+    crate::aux_window::when_opened(cx, opened, move |result, cx| match result {
         Ok(window) => {
+            let pending_state =
+                cx.try_global::<Prompts>()
+                    .and_then(|prompts| match prompts.0.get(&id) {
+                        Some(PromptWindow::Opening {
+                            closed_by_server, ..
+                        }) => Some(*closed_by_server),
+                        _ => None,
+                    });
+            let Some(closed_by_server) = pending_state else {
+                let _ = window.update(cx, |this, window, _| {
+                    this.reply = None;
+                    window.remove_window();
+                });
+                return;
+            };
+            if closed_by_server {
+                let keep = window
+                    .update(cx, |this, window, _| {
+                        this.closed_by_server(window);
+                        this.stage != Stage::Asking
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    if cx.has_global::<Prompts>() {
+                        cx.update_global::<Prompts, _>(|prompts, _| {
+                            prompts.0.remove(&id);
+                        });
+                    }
+                    return;
+                }
+            }
             log::info!("approval window open for agent {client:?}");
             #[cfg(target_os = "macos")]
             crate::macos::keep_shown_while_inactive(&title);
-            let _ = window.update(cx, |this, window, cx| window.focus(&this.focus, cx));
+            let alive = window
+                .update(cx, |this, window, cx| window.focus(&this.focus, cx))
+                .is_ok();
+            if !alive {
+                if cx.has_global::<Prompts>() {
+                    cx.update_global::<Prompts, _>(|prompts, _| {
+                        prompts.0.remove(&id);
+                    });
+                }
+                return;
+            }
             // Off macOS the window is a normal one and needs the app in
             // front; on macOS the panel shows without it, and an activation
             // that went through would switch the person to PwrRoute's Space.
             if PROMPT_KIND == WindowKind::Normal {
                 cx.activate(true);
             }
-            if !cx.has_global::<Prompts>() {
-                cx.set_global(Prompts::default());
-            }
             cx.update_global::<Prompts, _>(|prompts, _| {
-                prompts.0.insert(id, window);
+                prompts.0.insert(id, PromptWindow::Open(window));
             });
         }
         Err(e) => {
+            if cx.has_global::<Prompts>() {
+                cx.update_global::<Prompts, _>(|prompts, _| {
+                    if matches!(prompts.0.get(&id), Some(PromptWindow::Opening { .. })) {
+                        prompts.0.remove(&id);
+                    }
+                });
+            }
             // The reply is dropped with the window that never was: a denial.
             log::warn!("could not open the approval window: {e}");
         }
-    }
+    });
 }
 
 /// The server closed the prompt: every connection waiting on it went
 /// away, or the server stopped. The server has already filed it as closed,
 /// which is not a denial.
 fn close_prompt(id: &str, cx: &mut App) {
-    let window = cx
-        .try_global::<Prompts>()
-        .and_then(|prompts| prompts.0.get(id).copied());
+    let mut window = None;
+    if cx.has_global::<Prompts>() {
+        cx.update_global::<Prompts, _>(|prompts, _| match prompts.0.get_mut(id) {
+            Some(PromptWindow::Open(handle)) => window = Some(*handle),
+            Some(PromptWindow::Opening {
+                closed_by_server, ..
+            }) => {
+                *closed_by_server = true;
+            }
+            None => {}
+        });
+    }
+    if window.is_none() {
+        window = cx.windows().into_iter().find_map(|w| {
+            let handle = w.downcast::<ApprovalWindow>()?;
+            (handle.read(cx).ok()?.request.id == id).then_some(handle)
+        });
+    }
     if let Some(window) = window {
         let _ = window.update(cx, |this, window, _| this.closed_by_server(window));
     }
@@ -843,6 +931,9 @@ pub struct ApprovalWindow {
     scroll: ScrollHandle,
     /// The height last asked of the window.
     asked_height: f32,
+    /// Monotonic counter bumped on every resize so a queued `fit()` resize from
+    /// an earlier stage cannot clobber a newer stage's height.
+    resize_generation: u64,
 }
 
 impl ApprovalWindow {
@@ -870,6 +961,7 @@ impl ApprovalWindow {
             closes_at: None,
             scroll: ScrollHandle::new(),
             asked_height: ASKING_HEIGHT,
+            resize_generation: 0,
             request,
             reply: Some(reply),
             focus: cx.focus_handle(),
@@ -976,6 +1068,9 @@ impl ApprovalWindow {
     /// edge, so there AppKit does it, keeping the top, and outside any
     /// update.
     fn resize(&mut self, height: f32, window: &mut Window, cx: &mut Context<'_, Self>) {
+        #[cfg(test)]
+        APPROVAL_RESIZE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.resize_generation = self.resize_generation.wrapping_add(1);
         self.asked_height = height;
         #[cfg(target_os = "macos")]
         {
@@ -1018,10 +1113,30 @@ impl ApprovalWindow {
             return;
         }
         self.asked_height = want;
+        let generation = self.resize_generation;
         cx.spawn_in(window, async move |this, cx| {
-            let _ = this.update_in(cx, |this, window, cx| this.resize(want, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.resize_generation == generation {
+                    this.resize(want, window, cx);
+                }
+            });
         })
         .detach();
+    }
+
+    /// Measures overflow right after the body's prepaint updates
+    /// `self.scroll.max_offset()`, so the window grows even when retained-view
+    /// caching does not re-invoke `render` on the following frame.
+    fn fit_after_prepaint(
+        cx: &Context<'_, Self>,
+    ) -> impl Fn(Vec<gpui_kit::Bounds<gpui_kit::Pixels>>, &mut Window, &mut App) + 'static {
+        let entity = cx.entity().downgrade();
+        move |_, window, cx| {
+            let entity = entity.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = entity.update(cx, |this, cx| this.fit(window, cx));
+            });
+        }
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -1094,6 +1209,7 @@ impl ApprovalWindow {
     // ---- Drawing -------------------------------------------------------------
 
     fn asking(&self, cx: &mut Context<'_, Self>) -> Div {
+        let fit_after = Self::fit_after_prepaint(cx);
         let roles = self
             .request
             .roles
@@ -1108,6 +1224,7 @@ impl ApprovalWindow {
             .flex_col()
             .child(
                 div()
+                    .on_children_prepainted(fit_after)
                     .id("mcp-approval-body")
                     .track_scroll(&self.scroll)
                     .overflow_y_scroll()
@@ -1218,6 +1335,7 @@ impl ApprovalWindow {
             .flex_col()
             .child(
                 div()
+                    .on_children_prepainted(Self::fit_after_prepaint(cx))
                     .id("mcp-approval-body")
                     .track_scroll(&self.scroll)
                     .overflow_y_scroll()
@@ -1570,6 +1688,10 @@ fn footer() -> Div {
         .px(px(24.0))
         .pb(px(18.0))
 }
+
+#[cfg(test)]
+static APPROVAL_RESIZE_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {
@@ -2287,5 +2409,146 @@ mod tests {
             reply,
             rx,
         )
+    }
+
+    #[gpui_kit::test]
+    fn stale_fit_resize_does_not_clobber_outcome_height(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            cx.set_global(Prompts::default());
+        });
+        let (mut request, reply, _answer) = prompt("claude-code");
+        request.client_title = Some("An Agent With A Title Long Enough To Wrap Twice ".repeat(3));
+        let (view, vcx) =
+            cx.add_window_view(move |window, cx| ApprovalWindow::new(request, reply, window, cx));
+        vcx.simulate_resize(gpui_kit::size(px(PROMPT_WIDTH), px(ASKING_HEIGHT)));
+        // Draw once: prepaint schedules `window.defer -> fit -> spawn_in(resize(tall))`.
+        draw(vcx);
+        // Answer Deny BEFORE the queued `fit()` resize task executes.
+        view.update_in(vcx, |this, window, cx| {
+            this.answer(None, window, cx);
+        });
+        vcx.run_until_parked();
+        assert_eq!(view.read_with(vcx, |this, _| this.stage()), Stage::Denied);
+        assert!(
+            (view.read_with(vcx, |this, _| this.asked_height()) - SHORT_HEIGHT).abs() < 0.5,
+            "stale Asking fit() resize must not clobber Denied outcome height (got {})",
+            view.read_with(vcx, |this, _| this.asked_height())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn overlapping_same_client_prompts_never_coexist_and_close_while_opening_preserves_outcome(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            cx.set_global(Prompts::default());
+            let (mut req1, reply1, _ans1) = prompt("claude");
+            req1.id = "p1".into();
+            open_prompt(req1, reply1, cx);
+        });
+        while cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .all(|w| w.downcast::<ApprovalWindow>().is_none())
+        }) {
+            assert!(cx.executor().tick(), "expected p1 approval window open");
+        }
+        cx.update(|cx| {
+            // Second prompt for same client arrives after p1's `open_window_sync`
+            // creates p1's window and BEFORE p1's `when_opened` runs.
+            let (mut req2, reply2, _ans2) = prompt("claude");
+            req2.id = "p2".into();
+            open_prompt(req2, reply2, cx);
+            let claude_windows = cx
+                .windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<ApprovalWindow>())
+                .filter(|w| w.read(cx).is_ok_and(|v| v.request.client_name == "claude"))
+                .count();
+            assert_eq!(
+                claude_windows, 0,
+                "open_prompt for the same client must immediately close any already-created Opening window"
+            );
+        });
+        cx.run_until_parked();
+
+        // Answering an Opening prompt before `close_prompt` arrives must preserve
+        // its outcome screen when `when_opened` finishes.
+        let _ans3 = cx.update(|cx| {
+            let (mut req3, reply3, ans3) = prompt("codex");
+            req3.id = "p3".into();
+            open_prompt(req3, reply3, cx);
+            ans3
+        });
+        while cx.update(|cx| {
+            cx.windows().into_iter().all(|w| {
+                w.downcast::<ApprovalWindow>()
+                    .and_then(|h| h.read(cx).ok().map(|v| v.request.id == "p3"))
+                    != Some(true)
+            })
+        }) {
+            assert!(cx.executor().tick(), "expected p3 approval window open");
+        }
+        cx.update(|cx| {
+            let codex_win = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| {
+                    let h = w.downcast::<ApprovalWindow>()?;
+                    (h.read(cx).ok()?.request.id == "p3").then_some(h)
+                })
+                .expect("p3 approval window created");
+            let _ = codex_win.update(cx, |this, window, cx| {
+                this.answer(Some(Role::Reader), window, cx);
+            });
+            close_prompt("p3", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let still_open = cx
+                .windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<ApprovalWindow>())
+                .any(|w| {
+                    w.read(cx).is_ok_and(|v| {
+                        v.request.id == "p3" && v.stage() == Stage::Allowed(Role::Reader)
+                    })
+                });
+            assert!(
+                still_open,
+                "close_prompt while Opening must preserve an already-answered outcome"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn approval_window_redraws_scale_with_constant_resizes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            cx.set_global(Prompts::default());
+        });
+        let mut counts = Vec::new();
+        for frames in [4usize, 8, 16] {
+            let (mut request, reply, _answer) = prompt("scaling-agent");
+            request.client_title =
+                Some("An Agent With A Title Long Enough To Wrap Twice ".repeat(3));
+            let (_view, vcx) = cx
+                .add_window_view(move |window, cx| ApprovalWindow::new(request, reply, window, cx));
+            vcx.simulate_resize(gpui_kit::size(px(PROMPT_WIDTH), px(ASKING_HEIGHT)));
+            APPROVAL_RESIZE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+            for _ in 0..frames {
+                draw(vcx);
+                vcx.run_until_parked();
+            }
+            counts.push(APPROVAL_RESIZE_CALLS.load(std::sync::atomic::Ordering::Relaxed));
+            vcx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+        assert!(
+            counts.iter().all(|&c| c <= 2),
+            "redrawing an overflowing approval window n=4,8,16 times must trigger O(1) resizes: {counts:?}"
+        );
     }
 }

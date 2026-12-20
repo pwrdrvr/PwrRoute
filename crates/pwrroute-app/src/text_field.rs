@@ -18,11 +18,10 @@ use crate::theme::px;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, ContentMask, DispatchPhase, Div, Element, ElementId,
-    FocusHandle, Font, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
-    Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, ShapedLine, SharedString, Stateful,
-    StatefulInteractiveElement as _, Style, Styled as _, TextAlign, TextRun, TruncateFrom, Window,
-    div, fill, font, point, relative,
+    FocusHandle, Font, GlobalElementId, InspectorElementId, InteractiveElement as _, Keystroke,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, ShapedLine, SharedString, Stateful, StatefulInteractiveElement as _, Style,
+    Styled as _, TextAlign, TextRun, TruncateFrom, Window, div, fill, font, point, relative,
 };
 
 #[path = "text_field/native.rs"]
@@ -564,14 +563,6 @@ impl FieldText {
             .truncate_line(text, width, "\u{2026}", &runs, TruncateFrom::End);
         let shown = system.shape_line(cut, self.size, &cut_runs, None);
         (whole, shown)
-    }
-}
-
-impl IntoElement for FieldText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
