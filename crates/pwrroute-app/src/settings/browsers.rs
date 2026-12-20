@@ -214,11 +214,15 @@ fn app_row_drawn(
     // The note sits under the chips too: cached names (macOS blocked the
     // live read) never pass for a fresh read.
     let chips = (!app.profiles.is_empty()).then(|| {
-        app.profiles
-            .iter()
-            .fold(div().flex().flex_wrap().gap(px(4.0)), |chips, profile| {
-                chips.child(tag(profile.clone()))
-            })
+        app.profiles.iter().enumerate().fold(
+            div().flex().flex_wrap().gap(px(4.0)),
+            |chips, (i, profile)| {
+                chips.child(crate::accessibility::keyed(
+                    tag(profile.clone()),
+                    ("profile", i),
+                ))
+            },
+        )
     });
     let profiles = div()
         .flex()

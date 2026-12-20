@@ -52,6 +52,42 @@ fn main_window(state: &Value) -> &Value {
         .unwrap_or_else(|| panic!("no main window: {state:#}"))
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn dismissing_the_menu_bar_dropdown_keeps_the_app_responsive() {
+    let harness = harness!("dismissing_the_menu_bar_dropdown_keeps_the_app_responsive");
+    let mut app = harness
+        .launch_with(pwrroute_e2e::Launch {
+            open_tray: true,
+            ..Default::default()
+        })
+        .unwrap();
+    app.wait_for_startup().unwrap();
+    app.wait_for("the active dropdown", pwrroute_e2e::WAIT, |s| {
+        s["windows"]
+            .as_array()?
+            .iter()
+            .any(|w| w["main"] == false && w["active"] == true)
+            .then_some(())
+    })
+    .unwrap();
+    app.action("showWindow").unwrap();
+    app.wait_for("the main window after dismissal", pwrroute_e2e::WAIT, |s| {
+        let windows = s["windows"].as_array()?;
+        (windows.len() == 1 && windows[0]["main"] == true && windows[0]["active"] == true)
+            .then_some(())
+    })
+    .unwrap();
+    // Exercise another UI event and display cycle after AppKit tears down the panel.
+    app.click("rail.rules").unwrap();
+    app.wait_for("the Rules screen", pwrroute_e2e::WAIT, |s| {
+        (s["main"]["section"] == "rules").then_some(())
+    })
+    .unwrap();
+    app.action("quit").unwrap();
+    assert!(app.wait_exit(pwrroute_e2e::WAIT).unwrap().success());
+}
+
 #[test]
 fn launches_and_draws_the_title_strip() {
     let harness = harness!("launches_and_draws_the_title_strip");

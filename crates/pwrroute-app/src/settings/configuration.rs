@@ -413,16 +413,22 @@ fn summary(candidate: &ImportCandidate) -> Div {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(line(source).flex_none().w_full())
+            .child(crate::accessibility::keyed(
+                line(source).flex_none().w_full(),
+                "source",
+            ))
             .when(!asides.is_empty(), |column| {
-                column.child(line(asides).flex_none().w_full())
+                column.child(crate::accessibility::keyed(
+                    line(asides).flex_none().w_full(),
+                    "asides",
+                ))
             });
     }
     pieces_row(candidate)
 }
 
 fn pieces_row(candidate: &ImportCandidate) -> Div {
-    candidate.summary.iter().fold(
+    candidate.summary.iter().enumerate().fold(
         div()
             .flex_1()
             .min_w_0()
@@ -431,28 +437,41 @@ fn pieces_row(candidate: &ImportCandidate) -> Div {
             .gap(px(4.0))
             .overflow_hidden()
             .when(candidate.importable, Div::flex_wrap),
-        |row, piece| match piece {
-            Piece::Text(words) => row
-                .child(para(words.clone(), 11.5, 400.0, 1.4, theme::text_secondary()).flex_none()),
-            Piece::Tag(pattern) => row.child(tag(pattern.clone())),
-            Piece::Action(action) => row.child(action_tag(action.clone())),
-            Piece::Source(source) => row.child(fn_tag()).child(
-                mono(source.clone(), 10.5, 400.0, theme::text_muted())
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .text_ellipsis(),
-            ),
-            Piece::Aside(words) => row.child(
+        |row, (index, piece)| match piece {
+            Piece::Text(words) => row.child(crate::accessibility::keyed(
+                para(words.clone(), 11.5, 400.0, 1.4, theme::text_secondary()).flex_none(),
+                ("piece", index),
+            )),
+            Piece::Tag(pattern) => row.child(crate::accessibility::keyed(
+                tag(pattern.clone()),
+                ("piece", index),
+            )),
+            Piece::Action(action) => row.child(crate::accessibility::keyed(
+                action_tag(action.clone()),
+                ("piece", index),
+            )),
+            Piece::Source(source) => row
+                .child(crate::accessibility::keyed(fn_tag(), ("piece-fn", index)))
+                .child(crate::accessibility::keyed(
+                    mono(source.clone(), 10.5, 400.0, theme::text_muted())
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .text_ellipsis(),
+                    ("piece", index),
+                )),
+            Piece::Aside(words) => row.child(crate::accessibility::keyed(
                 para(words.clone(), 10.5, 400.0, 1.5, theme::text_subtle())
                     .flex_none()
                     .whitespace_nowrap(),
-            ),
-            Piece::Code(code) => row.child(
+                ("piece", index),
+            )),
+            Piece::Code(code) => row.child(crate::accessibility::keyed(
                 mono(code.clone(), 10.5, 400.0, theme::text_muted())
                     .flex_shrink_1()
                     .min_w_0()
                     .text_ellipsis(),
-            ),
+                ("piece", index),
+            )),
         },
     )
 }
@@ -469,25 +488,34 @@ fn import_card(
     );
     // A summary: the verdicts, read-only. The importer itself (Review,
     // Place, Choose source) is where rules are picked.
-    let lines = plan.candidates.iter().map(|candidate| {
-        let verdict = if candidate.importable {
-            chip("Imports", Tone::Ok)
-        } else {
-            chip("Stays JS", Tone::Warn)
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .py(px(7.0))
-            .border_b_1()
-            .border_color(theme::border_faint())
-            .child(summary(candidate))
-            // A grid item stretches: the chip fills its 100px column.
-            .child(div().w(px(100.0)).flex_none().flex().child(verdict.flex_1()))
+    let lines = plan
+        .candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let verdict = if candidate.importable {
+                chip("Imports", Tone::Ok)
+            } else {
+                chip("Stays JS", Tone::Warn)
+            };
+            // Candidate verdicts and `fn` tags repeat down the card, so each row
+            // needs its own id.
+            crate::accessibility::keyed(
+                div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(7.0))
+                .border_b_1()
+                .border_color(theme::border_faint())
+                .child(summary(candidate))
+                // A grid item stretches: the chip fills its 100px column.
+                .child(div().w(px(100.0)).flex_none().flex().child(verdict.flex_1())),
+                ("candidate", index),
+            )
             .into_any_element()
-    });
+        });
     let stays = plan.stays_js();
     let actions = row_actions()
         .mt(px(6.0))
@@ -662,9 +690,17 @@ fn everything_else_field(
             field_model
                 .warnings
                 .iter()
+                .enumerate()
                 .fold(
                     div().id(WARNINGS_ID).flex().flex_col().gap(px(2.0)),
-                    |list, warning| list.child(warning_line(warning.clone(), style::warn_text())),
+                    |list, (index, warning)| {
+                        // Each warning line renders an identical "!" badge, so
+                        // each row needs its own id.
+                        list.child(crate::accessibility::keyed(
+                            warning_line(warning.clone(), style::warn_text()),
+                            ("warning", index),
+                        ))
+                    },
                 )
                 .test_support()
         });

@@ -265,6 +265,9 @@ pub struct Dropdown {
     /// stale/cancelled dropdown closing never clears a newer dropdown's state.
     pub(super) session: Option<Rc<()>>,
     resize: Resize,
+    /// Coalesces rapid `fit` calls to one pending OS resize and cancels it
+    /// immediately if the dropdown closes or returns to its current height.
+    resize_task: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -299,6 +302,7 @@ impl Dropdown {
             // A click anywhere else takes focus away: close, as a menu does.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.resize_task = None;
                     super::dropdown_closed(
                         window.window_handle().window_id(),
                         this.session.as_ref(),
@@ -320,6 +324,7 @@ impl Dropdown {
             height,
             session: None,
             resize,
+            resize_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -354,13 +359,24 @@ impl Dropdown {
         self.height = want;
         if (want - window.viewport_size().height).abs() >= px(0.5) {
             let resize = self.resize.clone();
-            cx.spawn(async move |_, _| resize(want)).detach();
+            let handle = window.window_handle();
+            self.resize_task = Some(cx.spawn(async move |_, cx| {
+                // Verify the dropdown window is still open before invoking
+                // AppKit outside any App borrow.
+                let alive = cx.update(|cx| handle.update(cx, |_, _, _| {}).is_ok());
+                if alive {
+                    resize(want);
+                }
+            }));
+        } else {
+            self.resize_task = None;
         }
         cx.notify();
     }
 
     /// Close, then run `command` once this window is gone.
     fn run(&mut self, command: TrayCommand, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.resize_task = None;
         super::dropdown_closed(
             window.window_handle().window_id(),
             self.session.as_ref(),
@@ -374,6 +390,7 @@ impl Dropdown {
     /// opens on Activity with Add a rule for that link (design: Tray Quick
     /// Add Rule 1b).
     fn add_rule_for(&mut self, id: DispatchId, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.resize_task = None;
         super::dropdown_closed(
             window.window_handle().window_id(),
             self.session.as_ref(),
@@ -475,6 +492,7 @@ impl Dropdown {
             self.fit(window, cx);
             return;
         }
+        self.resize_task = None;
         super::dropdown_closed(
             window.window_handle().window_id(),
             self.session.as_ref(),

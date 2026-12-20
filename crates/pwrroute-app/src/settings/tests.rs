@@ -1684,6 +1684,172 @@ fn a_config_the_folder_lacks_is_named_with_where_to_fix_it(cx: &mut TestAppConte
     assert!(!visible(cx, super::sync::USE_CONFIG_ID));
 }
 
+fn assert_unique_a11y_labels(
+    cx: &mut VisualTestContext,
+    label: &str,
+) -> crate::accessibility::RecordedLabels {
+    let ((), recorded) = crate::accessibility::record_label_ids(|| {
+        cx.update(|window, cx| {
+            // Force a full render + prepaint pass so gpui-fast's retained
+            // frame cache does not skip the elements we are inspecting.
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    });
+    assert!(
+        recorded.total > 0,
+        "{label}: expected rendered accessibility labels"
+    );
+    assert!(
+        recorded.duplicates.is_empty(),
+        "{label}: duplicate AccessKit label element-id paths:\n{}",
+        recorded
+            .duplicates
+            .iter()
+            .map(|dup| format!(
+                "  text={:?} path={:?} first={} dup={}",
+                dup.content, dup.path, dup.first_caller, dup.duplicate_caller
+            ))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    recorded
+}
+
+#[gpui_kit::test]
+fn every_settings_pane_renders_unique_a11y_label_paths(cx: &mut TestAppContext) {
+    // 1. Default fixture model covers every pane, including Browsers repeated
+    //    rows, Local Agents role tiles and sessions, and Config Files import
+    //    candidates and config file rows.
+    let (_view, cx, _) = settings(cx, |_| {});
+    for pane in Pane::ALL {
+        click(cx, pane.nav_id());
+        assert_unique_a11y_labels(cx, &format!("fixtures::model() / {pane:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn config_files_warnings_and_sync_conflicts_render_unique_a11y_label_paths(
+    cx: &mut TestAppContext,
+) {
+    let (_view, cx, _) = settings(cx, |model| {
+        let mut config = fixtures::configuration_everything_else_warnings();
+        config.import = fixtures::configuration().import;
+        config.option_notices = vec![
+            "logRequests is ignored; Activity retention lives in Privacy.".into(),
+            "checkForUpdate is ignored; updates live in Updates.".into(),
+        ];
+        model.configuration = config;
+        model.sync = fixtures::sync_conflict();
+    });
+    click(cx, Pane::Configuration.nav_id());
+    assert_unique_a11y_labels(cx, "configuration_everything_else_warnings");
+
+    click(cx, Pane::Sync.nav_id());
+    assert_unique_a11y_labels(cx, "sync_conflict");
+}
+
+#[gpui_kit::test]
+fn settings_panes_keep_unique_a11y_label_paths_under_duplicate_data(cx: &mut TestAppContext) {
+    use proptest::test_runner::{Config, TestRunner};
+
+    use super::model::{ImportCandidate, Piece};
+
+    let strategy = (2_usize..=4, 2_usize..=4, 2_usize..=4, 2_usize..=4);
+    let cx = std::cell::RefCell::new(cx);
+    let mut runner = TestRunner::new(Config {
+        failure_persistence: None,
+        ..Config::with_cases(12)
+    });
+    runner
+        .run(
+            &strategy,
+            |(dup_profiles, dup_hosts, dup_pieces, dup_diffs)| {
+                let mut cx = cx.borrow_mut();
+                let (_view, view_cx, _) = settings(&mut cx, |model| {
+                    // Duplicate profile display names within one browser (possible in Chromium).
+                    if let Some(browser) = model.browsers.detected.first_mut() {
+                        browser.profiles = vec!["Work".into(); dup_profiles];
+                    }
+                    // Duplicate shortener hosts from a user's `urlShorteners` config.
+                    model.configuration.short_links.hosts = vec!["t.co".into(); dup_hosts];
+                    // Duplicate pieces inside one import candidate + multi-warning everything_else.
+                    let mut config = fixtures::configuration_everything_else_warnings();
+                    config.short_links = model.configuration.short_links.clone();
+                    config.import = Some(super::model::ImportPlan {
+                        candidates: vec![
+                            ImportCandidate {
+                                importable: true,
+                                summary: vec![Piece::Tag("example.com/*".into()); dup_pieces],
+                            },
+                            ImportCandidate {
+                                importable: false,
+                                summary: vec![
+                                    Piece::Source("() => true".into()),
+                                    Piece::Source("() => true".into()),
+                                    Piece::Code("() => true".into()),
+                                ],
+                            },
+                        ],
+                    });
+                    model.configuration = config;
+                    // Duplicate diff lines and matching machine name/summary in a sync conflict.
+                    let mut sync = fixtures::sync_conflict();
+                    if let Some(conflict) = sync.folders[0].conflict.as_mut() {
+                        let mut mine_title = super::sync_host::here().to_owned();
+                        if let Some(first) = mine_title.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        conflict.theirs_name = mine_title.into();
+                        conflict.theirs = conflict.mine.clone();
+                        conflict.differences =
+                            vec!["+ rule 1 example.com/* → Work".into(); dup_diffs];
+                    }
+                    model.sync = sync;
+                });
+
+                for pane in [
+                    Pane::Browsers,
+                    Pane::Configuration,
+                    Pane::ShortLinks,
+                    Pane::Sync,
+                    Pane::LocalAgents,
+                ] {
+                    click(view_cx, pane.nav_id());
+                    let recorded =
+                        assert_unique_a11y_labels(view_cx, &format!("duplicate-data / {pane:?}"));
+                    if pane == Pane::Configuration {
+                        // Source and asides rows in a non-importable candidate
+                        // must not share the same `("piece", 0)` parent path.
+                        let parent_paths: Vec<&[gpui_kit::ElementId]> = recorded
+                            .paths
+                            .iter()
+                            .filter(|(_, text)| text.as_ref() == "() => true")
+                            .map(|(path, _)| &path[..path.len() - 1])
+                            .collect();
+                        assert_eq!(
+                            parent_paths.len(),
+                            3,
+                            "expected two Source labels and one Code aside label"
+                        );
+                        let unique: std::collections::HashSet<&[gpui_kit::ElementId]> =
+                            parent_paths.iter().copied().collect();
+                        assert_eq!(
+                            unique.len(),
+                            parent_paths.len(),
+                            "source and asides pieces must have distinct GlobalElementId parent paths: {parent_paths:?}"
+                        );
+                    }
+                }
+
+                // Close the Settings window before the next proptest case.
+                view_cx.update(|window, _| window.remove_window());
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
 #[gpui_kit::test]
 fn opening_settings_coalesces_pending_pane_without_dropping_initial_load(cx: &mut TestAppContext) {
     let requests = Requests::default();
