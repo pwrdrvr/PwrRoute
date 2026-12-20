@@ -10,7 +10,7 @@ step runs a `cargo xtask` task, so CI and a local run do the same thing.
 | `preview-build.yml` | `build-preview` PR label, manual dispatch | An ad hoc signed macOS universal DMG and zip (macOS 26) and an unsigned Windows x64 zip, Velopack Setup.exe and MSI, uploaded as workflow artifacts. |
 | `release.yml` | `v*` tag push, manual dispatch with a tag | Checks release metadata, lints and tests, builds macOS universal and Windows x64 in unprivileged jobs, packs and signs them with Velopack in credentialed jobs that never check out source, packages Linux x64 + arm64, then creates a GitHub Pre-release from the matching `CHANGELOG.md` section with every platform's assets and the Velopack update feeds. Signing and notarization run only when their credentials are configured (see below). |
 
-Every Rust job pins Rust 1.98, the version in `rust-toolchain.toml`.
+Every Rust job pins Rust 1.100.1, the version in `rust-toolchain.toml`.
 Every job that compiles prunes the image's other Rust toolchains before
 `Swatinem/rust-cache`, whose key hashes all installed toolchains. Only main
 saves CI caches.
@@ -58,6 +58,12 @@ The required check names are pinned. Renaming the `Typecheck`, `Build` or
 `Test` job leaves that check permanently pending and blocks every PR.
 `Typecheck` kept its name from the Electron scaffold; in Rust it is the lint
 chain.
+
+CI and release Typecheck include the cargo-about revision and installer in
+the Rust cache key. After every restore the installer checks Cargo's Git
+source and resolved commit plus the executable checksum before reusing
+`.local/cargo-about`. See [development setup](../../CONTRIBUTING.md#development-setup)
+for the same local install and verification commands.
 
 Each unit and Desktop E2E job runs the full selection with pinned nextest,
 then runs doctests with Cargo. CI compares nextest's executable inventory

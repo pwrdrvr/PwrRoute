@@ -52,12 +52,8 @@ apt_packages=(
   xvfb xauth mesa-vulkan-drivers x11-utils imagemagick xdg-utils
 )
 
-# The release binaries CI's taiki-e/install-action pin installs (see the
-# Typecheck job's "Install cargo-deny and cargo-about" log). cargo-about's
-# output changes between releases, so a different version fails the
-# THIRD_PARTY_LICENSES check; move these when that pin moves.
+# Match CI's cargo-deny release. The cargo-about helper owns its Git pin.
 cargo_deny_version="0.20.2"
-cargo_about_version="0.9.2"
 
 install_tool() {
   local tool="$1" version="$2"
@@ -97,11 +93,11 @@ setup() {
   # Installs rust-toolchain.toml's channel and components.
   rustup toolchain install || return 1
   install_tool cargo-deny "$cargo_deny_version" || return 1
-  install_tool cargo-about "$cargo_about_version" || return 1
+  node scripts/ci/cargo-about.cjs install || return 1
   # A copy outside the checkout, so it survives checking out an older commit.
   mkdir -p "$HOME/pwrroute/bin"
   cp scripts/sandboxer/transfer.py "$HOME/pwrroute/bin/transfer.py" || return 1
-  node -v && cargo -V && cargo deny -V && cargo about -V && cargo fetch --locked
+  node -v && cargo -V && cargo deny -V && node scripts/ci/cargo-about.cjs check && cargo fetch --locked
 }
 
 run_step() {

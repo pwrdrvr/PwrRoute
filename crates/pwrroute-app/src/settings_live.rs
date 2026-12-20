@@ -110,8 +110,21 @@ mod tests {
                 on_request: Rc::new(|request, _, cx| super::handle_request(request, cx)),
             });
             settings::open(cx, Some(settings::Pane::About));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = cx
+                .windows()
+                .into_iter()
+                .find_map(|window| window.downcast::<settings::SettingsWindow>())
+                .expect("Settings window opened");
+            handle
+                .update(cx, |view, _, _| {
+                    assert_eq!(view.pane, settings::Pane::About);
+                })
+                .unwrap();
             assert!(
-                !browser_scan::has_run(cx),
+                !browser_scan::is_loading(cx) && !browser_scan::has_run(cx),
                 "About must not run another pane's browser scan"
             );
         });
@@ -135,10 +148,6 @@ mod tests {
                 on_request: Rc::new(|request, _, cx| super::handle_request(request, cx)),
             });
             settings::open(cx, Some(settings::Pane::ShortLinks));
-            super::handle_request(
-                &settings::model::SettingsRequest::LoadPane(settings::Pane::ShortLinks),
-                cx,
-            );
         });
         cx.run_until_parked();
         cx.update(|cx| {

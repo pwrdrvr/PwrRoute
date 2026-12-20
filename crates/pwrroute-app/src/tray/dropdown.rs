@@ -183,15 +183,16 @@ pub fn open(
     origin: Point<Pixels>,
     display: Option<DisplayId>,
     max_height: Pixels,
+    session: Rc<()>,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Dropdown>> {
+) -> gpui_kit::Task<anyhow::Result<WindowHandle<Dropdown>>> {
     let height = fitted_height(
         model.read(cx),
         Unfolded::default(),
         &cx.text_system().clone(),
         max_height,
     );
-    let window = cx.open_window(
+    cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin,
@@ -209,15 +210,14 @@ pub fn open(
             app_id: Some("pwrroute".to_owned()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Dropdown::new(model, max_height, native_resize(), window, cx)),
-    )?;
-    window.update(cx, |this, window, cx| {
-        window.focus(&this.focus, cx);
-        // GPUI opens the panel with a title bar's style mask: check the
-        // content it ended up with against the card.
-        this.fit(window, cx);
-    })?;
-    Ok(window)
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut dropdown = Dropdown::new(model, max_height, native_resize(), window, cx);
+                dropdown.session = Some(session);
+                dropdown
+            })
+        },
+    )
 }
 
 /// The tab stops, in order (Incoming Links 2f).
@@ -261,6 +261,9 @@ pub struct Dropdown {
     max_height: Pixels,
     /// The height the window was last asked to be: [`fitted_height`].
     pub height: Pixels,
+    /// Identifies the `open_dropdown` request that created this window so a
+    /// stale/cancelled dropdown closing never clears a newer dropdown's state.
+    pub(super) session: Option<Rc<()>>,
     resize: Resize,
     _subscriptions: Vec<Subscription>,
 }
@@ -294,9 +297,13 @@ impl Dropdown {
                 this.fit(window, cx);
             }),
             // A click anywhere else takes focus away: close, as a menu does.
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
-                    super::dropdown_closed(cx);
+                    super::dropdown_closed(
+                        window.window_handle().window_id(),
+                        this.session.as_ref(),
+                        cx,
+                    );
                     window.remove_window();
                 }
             }),
@@ -311,6 +318,7 @@ impl Dropdown {
             unfolded: Unfolded::default(),
             max_height,
             height,
+            session: None,
             resize,
             _subscriptions: subscriptions,
         }
@@ -353,7 +361,11 @@ impl Dropdown {
 
     /// Close, then run `command` once this window is gone.
     fn run(&mut self, command: TrayCommand, window: &mut Window, cx: &mut Context<'_, Self>) {
-        super::dropdown_closed(cx);
+        super::dropdown_closed(
+            window.window_handle().window_id(),
+            self.session.as_ref(),
+            cx,
+        );
         window.remove_window();
         cx.defer(move |cx| super::run(command, cx));
     }
@@ -362,7 +374,11 @@ impl Dropdown {
     /// opens on Activity with Add a rule for that link (design: Tray Quick
     /// Add Rule 1b).
     fn add_rule_for(&mut self, id: DispatchId, window: &mut Window, cx: &mut Context<'_, Self>) {
-        super::dropdown_closed(cx);
+        super::dropdown_closed(
+            window.window_handle().window_id(),
+            self.session.as_ref(),
+            cx,
+        );
         window.remove_window();
         cx.defer(move |cx| super::make_rule_for(id, cx));
     }
@@ -459,7 +475,11 @@ impl Dropdown {
             self.fit(window, cx);
             return;
         }
-        super::dropdown_closed(cx);
+        super::dropdown_closed(
+            window.window_handle().window_id(),
+            self.session.as_ref(),
+            cx,
+        );
         window.remove_window();
     }
 

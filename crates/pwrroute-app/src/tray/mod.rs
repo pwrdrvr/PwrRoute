@@ -44,7 +44,7 @@ use self::model::{
 use self::native::{NativeTray, TrayEvent};
 use crate::activity::{self, Feed};
 use crate::activity_actions::SheetFrom;
-use crate::app::{PwrRoute, Screen};
+use crate::app::Screen;
 use crate::default_browser;
 use crate::widgets::badge_for;
 
@@ -169,6 +169,11 @@ struct Tray {
         not(target_os = "macos"),
         allow(dead_code, reason = "only macOS has the dropdown")
     )]
+    dropdown_opening: Option<Rc<()>>,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only macOS has the dropdown")
+    )]
     dropdown_closed_at: Option<Instant>,
     /// Ticks every second while a send or a hold has a time left.
     clock: Option<gpui_kit::Task<()>>,
@@ -221,6 +226,7 @@ pub fn install(router: Option<RouterHandle>, cx: &mut App) {
         config_default,
         native,
         dropdown: None,
+        dropdown_opening: None,
         dropdown_closed_at: None,
         clock: None,
         seen: activity::feed(cx).and_then(|feed| newest(feed.read(cx))),
@@ -580,11 +586,19 @@ fn handle(event: TrayEvent, cx: &mut App) {
 #[cfg(target_os = "macos")]
 fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx: &mut App) {
     let tray = cx.global_mut::<Tray>();
-    if let Some(window) = tray.dropdown.take() {
+    if tray.dropdown_opening.take().is_some() {
         tray.dropdown_closed_at = Some(Instant::now());
-        let _ = window.update(cx, |_, window, _| window.remove_window());
         return;
     }
+    if let Some(window) = tray.dropdown.take()
+        && window
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        cx.global_mut::<Tray>().dropdown_closed_at = Some(Instant::now());
+        return;
+    }
+    let tray = cx.global::<Tray>();
     if tray
         .dropdown_closed_at
         .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
@@ -626,10 +640,52 @@ fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx
             gpui_kit::px(f32::MAX),
         ),
     };
-    match dropdown::open(model, origin, display, max_height, cx) {
-        Ok(window) => cx.global_mut::<Tray>().dropdown = Some(window),
-        Err(error) => log::warn!("could not open the tray dropdown: {error}"),
-    }
+    open_dropdown(model, origin, display, max_height, cx);
+}
+
+#[cfg(target_os = "macos")]
+fn open_dropdown(
+    model: Entity<TrayModel>,
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    display: Option<gpui_kit::DisplayId>,
+    max_height: gpui_kit::Pixels,
+    cx: &mut App,
+) {
+    let token = Rc::new(());
+    cx.global_mut::<Tray>().dropdown_opening = Some(token.clone());
+    let pending = dropdown::open(model, origin, display, max_height, token.clone(), cx);
+    crate::aux_window::when_opened(cx, pending, move |opened, cx| match opened {
+        Ok(window) => {
+            let current = cx
+                .try_global::<Tray>()
+                .and_then(|tray| tray.dropdown_opening.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token));
+            if !current {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
+            cx.global_mut::<Tray>().dropdown_opening = None;
+            let ready = window.update(cx, |this, window, cx| {
+                window.focus(&this.focus, cx);
+                // GPUI opens the panel with a title bar's style mask: check the
+                // content it ended up with against the card.
+                this.fit(window, cx);
+            });
+            if ready.is_ok() && cx.has_global::<Tray>() {
+                cx.global_mut::<Tray>().dropdown = Some(window);
+            }
+        }
+        Err(error) => {
+            if cx
+                .try_global::<Tray>()
+                .and_then(|tray| tray.dropdown_opening.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token))
+            {
+                cx.global_mut::<Tray>().dropdown_opening = None;
+            }
+            log::warn!("could not open the tray dropdown: {error}");
+        }
+    });
 }
 
 /// A left click on the icon: Windows and Linux open the window, as a
@@ -639,12 +695,25 @@ fn click(_position: (f64, f64), _size: (f64, f64), _pointer: Option<(f64, f64)>,
     run(TrayCommand::OpenMain, cx);
 }
 
-/// The dropdown closed itself.
-fn dropdown_closed(cx: &mut App) {
+/// The dropdown closed itself. Ignores stale/superseded dropdown windows so
+/// they cannot clear a newer dropdown's state.
+fn dropdown_closed(window_id: gpui_kit::WindowId, session: Option<&Rc<()>>, cx: &mut App) {
     if cx.has_global::<Tray>() {
         let tray = cx.global_mut::<Tray>();
-        tray.dropdown = None;
-        tray.dropdown_closed_at = Some(Instant::now());
+        if tray
+            .dropdown
+            .is_some_and(|open| open.window_id() == window_id)
+        {
+            tray.dropdown = None;
+            tray.dropdown_closed_at = Some(Instant::now());
+        } else if session.is_some_and(|token| {
+            tray.dropdown_opening
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(active, token))
+        }) {
+            tray.dropdown_opening = None;
+            tray.dropdown_closed_at = Some(Instant::now());
+        }
     }
 }
 
@@ -702,14 +771,11 @@ pub fn show_screen(screen: Screen, cx: &mut App) {
 /// [`show_screen`], opening the window on `display` when it is closed:
 /// first run hands over on the display its own window was on.
 pub fn show_screen_on(screen: Screen, display: Option<gpui_kit::DisplayId>, cx: &mut App) {
-    crate::show_main_window_on(display, cx);
-    let main = cx
-        .windows()
-        .iter()
-        .find_map(|window| window.downcast::<PwrRoute>());
-    if let Some(main) = main {
-        let _ = main.update(cx, |app, window, cx| app.navigate(screen, window, cx));
-    }
+    crate::show_main_window_and(
+        display,
+        move |app, window, cx| app.navigate(screen, window, cx),
+        cx,
+    );
 }
 
 /// Pause routing, or resume it: the router first, then the model both
@@ -736,6 +802,7 @@ pub fn install_for_test(
         config_default: ConfigDefault::default(),
         native: None,
         dropdown: None,
+        dropdown_opening: None,
         dropdown_closed_at: None,
         clock: None,
         seen: None,
@@ -1057,20 +1124,18 @@ pub fn make_rule_for(id: DispatchId, cx: &mut App) {
 /// The main window on Activity with Add a rule open for `id`, saying where
 /// the sheet came from.
 fn open_rule_sheet(id: DispatchId, from_where: SheetFrom, cx: &mut App) {
-    show_screen(Screen::Activity, cx);
-    let main = cx
-        .windows()
-        .iter()
-        .find_map(|window| window.downcast::<PwrRoute>());
-    if let Some(main) = main {
-        let key = crate::activity::RowKey {
-            id,
-            journaled: false,
-        };
-        let _ = main.update(cx, |app, window, cx| {
+    let key = crate::activity::RowKey {
+        id,
+        journaled: false,
+    };
+    crate::show_main_window_and(
+        None,
+        move |app, window, cx| {
+            app.navigate(Screen::Activity, window, cx);
             app.add_rule_from(key, from_where, window, cx);
-        });
-    }
+        },
+        cx,
+    );
 }
 
 /// Copy link: the held link as its record keeps it.
@@ -1180,6 +1245,7 @@ mod target_tests {
                 config_default: ConfigDefault::default(),
                 native: None,
                 dropdown: None,
+                dropdown_opening: None,
                 dropdown_closed_at: None,
                 clock: None,
                 seen: None,

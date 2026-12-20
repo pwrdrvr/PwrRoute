@@ -479,6 +479,7 @@ fn with_router(opened: &mut Opened<'_>) -> (Router, RouterHandle) {
             config_default: ConfigDefault::default(),
             native: None,
             dropdown: None,
+            dropdown_opening: None,
             dropdown_closed_at: None,
             clock: None,
             seen: None,
@@ -1037,4 +1038,134 @@ fn the_switch_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(handle.send_to(), None, "back to rules");
     assert_eq!(focused(&mut opened), Some("switch"));
     assert_card_fits(&mut opened);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn cancelling_dropdown_open_closes_stale_dropdown_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        let model = super::install_for_test(TrayModel::fixture(SystemTime::now()), None, cx);
+        super::open_dropdown(
+            model,
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(28.0)),
+            None,
+            gpui_kit::px(600.0),
+            cx,
+        );
+        // Simulate a second tray click cancelling the pending open before
+        // completion settles.
+        super::click((0.0, 0.0), (22.0, 22.0), None, cx);
+        assert!(cx.global::<Tray>().dropdown_opening.is_none());
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(cx.global::<Tray>().dropdown.is_none());
+        assert!(
+            cx.windows()
+                .into_iter()
+                .all(|window| window.downcast::<Dropdown>().is_none()),
+            "cancelled tray dropdown must not stay orphaned"
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn stale_dropdown_close_never_clobbers_newer_dropdown_or_leaves_dead_handle(
+    cx: &mut TestAppContext,
+) {
+    let model = cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        let model =
+            super::install_for_test(TrayModel::fixture(std::time::SystemTime::now()), None, cx);
+        super::open_dropdown(
+            model.clone(),
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(28.0)),
+            None,
+            gpui_kit::px(600.0),
+            cx,
+        );
+        model
+    });
+    while cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .all(|w| w.downcast::<Dropdown>().is_none())
+    }) {
+        assert!(cx.executor().tick(), "expected first dropdown open");
+    }
+    cx.update(|cx| {
+        let first_window = cx
+            .windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<Dropdown>())
+            .expect("first dropdown created");
+        super::click((0.0, 0.0), (20.0, 20.0), None, cx);
+        cx.global_mut::<Tray>().dropdown_closed_at = None;
+        super::open_dropdown(
+            model.clone(),
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(28.0)),
+            None,
+            gpui_kit::px(600.0),
+            cx,
+        );
+        // Simulate stale dropdown #1 losing focus / dismissing while #2 is
+        // opening: this must NEVER clear #2's `dropdown_opening`.
+        let _ = first_window.update(cx, |this, window, cx| {
+            super::dropdown_closed(
+                window.window_handle().window_id(),
+                this.session.as_ref(),
+                cx,
+            );
+            window.remove_window();
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let dropdowns: Vec<_> = cx
+            .windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<Dropdown>())
+            .collect();
+        assert_eq!(dropdowns.len(), 1, "newer dropdown #2 must remain open");
+        assert_eq!(
+            cx.global::<Tray>().dropdown,
+            Some(dropdowns[0]),
+            "stale dropdown #1 closing must not clobber newer dropdown #2 tracking"
+        );
+        // Clean up #2, then test closing a dropdown right after
+        // `open_window_sync` and BEFORE `when_opened` runs.
+        let _ = dropdowns[0].update(cx, |_, window, _| window.remove_window());
+        cx.global_mut::<Tray>().dropdown = None;
+        cx.global_mut::<Tray>().dropdown_closed_at = None;
+        super::open_dropdown(
+            model,
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(28.0)),
+            None,
+            gpui_kit::px(600.0),
+            cx,
+        );
+    });
+    while cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .all(|w| w.downcast::<Dropdown>().is_none())
+    }) {
+        assert!(cx.executor().tick(), "expected dropdown open");
+    }
+    cx.update(|cx| {
+        for w in cx.windows() {
+            if let Some(d) = w.downcast::<Dropdown>() {
+                let _ = d.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            cx.global::<Tray>().dropdown.is_none(),
+            "closing dropdown before when_opened must not store a dead handle"
+        );
+    });
 }

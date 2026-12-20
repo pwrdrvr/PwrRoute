@@ -175,15 +175,6 @@ pub struct TrackedLabel {
 }
 
 #[cfg(test)]
-impl IntoElement for TrackedLabel {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
-#[cfg(test)]
 impl gpui_kit::Element for TrackedLabel {
     type RequestLayoutState = <gpui_kit::Text as gpui_kit::Element>::RequestLayoutState;
     type PrepaintState = <gpui_kit::Text as gpui_kit::Element>::PrepaintState;

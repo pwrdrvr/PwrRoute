@@ -41,9 +41,9 @@ jiff = { version = "0.2", default-features = false, features = [
     "tzdb-concatenated",
     "perf-inline",
 ] }
-gpui-kit = { version = "=0.8.1", default-features = false, features = ["assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "assets", "x11"] }
 # Rasterizes the mark for the tray icon. The same version GPUI draws SVGs with.
-resvg = { version = "0.46", default-features = false }
+resvg = { version = "0.49", default-features = false }
 # The menu bar item (macOS) and notification-area icon (Windows, Linux), with
 # their native menus. On Linux it speaks StatusNotifierItem over D-Bus
 # (`ksni`), so it needs no GTK main loop beside GPUI's.
@@ -98,8 +98,10 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 proptest = "1"
 # The window harness: lets the smoke test open a real window and draw a frame.
-gpui-kit = { version = "=0.8.1", default-features = false, features = [
+gpui-kit = { version = "=1.0.0", default-features = false, features = [
+    "gpui-fast",
     "assets",
+    "x11",
     "test-support",
 ] }
 tempfile = "3"

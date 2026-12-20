@@ -87,10 +87,7 @@ use std::{
     time::Instant,
 };
 
-use gpui_kit::{
-    App, AppContext as _, Bounds, DisplayId, Global, QuitMode, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px,
-};
+use gpui_kit::{App, AppContext as _, DisplayId, Global, QuitMode};
 
 use crate::{
     app::PwrRoute,
@@ -100,10 +97,6 @@ use crate::{
 
 /// The window's default size: the design's 1240px width.
 const WINDOW_SIZE: (f32, f32) = (1240.0, 820.0);
-
-/// Where AppKit puts the close button, from the window's top-left. The family
-/// spec: 16px in, centered in the 40px strip.
-const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 13.0);
 
 /// Keeps the router alive for the life of the app.
 struct ResidentRouter(#[allow(dead_code, reason = "held for its Drop")] Resident);
@@ -459,58 +452,113 @@ pub(crate) fn show_main_window(cx: &mut App) {
     show_main_window_on(None, cx);
 }
 
+type AfterMainOpen =
+    Box<dyn FnOnce(&mut PwrRoute, &mut gpui_kit::Window, &mut gpui_kit::Context<'_, PwrRoute>)>;
+
+#[derive(Default)]
+struct OpeningMainWindow {
+    opening: bool,
+    pending_actions: Vec<AfterMainOpen>,
+}
+
+impl gpui_kit::Global for OpeningMainWindow {}
+
 /// [`show_main_window`], opening a closed window centered on `display`, or
 /// for `None` on the display [`placement`] picks. An open window stays where
 /// it is.
 pub(crate) fn show_main_window_on(display: Option<DisplayId>, cx: &mut App) {
+    show_main_window_impl(display, None, cx);
+}
+
+/// Brings the main window forward (opening it on `display` if closed) and
+/// runs `after` against the [`PwrRoute`] view once the window is ready.
+pub(crate) fn show_main_window_and(
+    display: Option<DisplayId>,
+    after: impl FnOnce(&mut PwrRoute, &mut gpui_kit::Window, &mut gpui_kit::Context<'_, PwrRoute>)
+    + 'static,
+    cx: &mut App,
+) {
+    show_main_window_impl(display, Some(Box::new(after)), cx);
+}
+
+fn show_main_window_impl(display: Option<DisplayId>, after: Option<AfterMainOpen>, cx: &mut App) {
+    if cx
+        .try_global::<OpeningMainWindow>()
+        .is_some_and(|opening| opening.opening)
+    {
+        if let Some(after) = after {
+            cx.global_mut::<OpeningMainWindow>()
+                .pending_actions
+                .push(after);
+        }
+        return;
+    }
     // Not `first()`: the Settings window, the tray dropdown or the first-run
     // window may be the only one open.
     let main = cx
         .windows()
         .into_iter()
-        .find(|window| window.downcast::<PwrRoute>().is_some());
+        .find_map(|window| window.downcast::<PwrRoute>());
     if let Some(window) = main {
-        let _ = window.update(cx, |_, window, cx| menu_bar::bring_forward(window, cx));
+        let _ = window.update(cx, |app, window, cx| {
+            menu_bar::bring_forward(window, cx);
+            if let Some(after) = after {
+                after(app, window, cx);
+            }
+        });
         cx.activate(true);
         return;
     }
-    let display = display.or_else(|| placement::display_for_new_window(cx));
-    let bounds = Bounds::centered(display, zoom::window_size(display, WINDOW_SIZE, cx), cx);
-    let window = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: display,
-                titlebar: Some(TitlebarOptions {
-                    title: Some("PwrRoute".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
-                }),
-                app_id: Some("pwrroute".to_owned()),
-                window_min_size: Some(zoom::min_size(display, (1000.0, 600.0), cx)),
-                ..Default::default()
-            },
-            |window, cx| {
-                e2e::startup("window");
-                // The strip's default-browser chip follows the OS's answer,
-                // and the theme its appearance.
-                default_browser::watch(window, cx);
-                appearance::watch(window);
-                let view = cx.new(PwrRoute::new);
-                // And the Rules screen follows rules.json.
-                view.update(cx, |this, cx| this.watch_activation(window, cx));
-                view
-            },
-        )
-        .expect("open the PwrRoute window");
-    e2e::startup("opened");
-    // The window owns the keyboard from the first frame: Overview's Esc,
-    // and the Rules list's arrows once the reader goes there.
-    let _ = window.update(cx, |this, window, cx| {
-        let focus = this.focus.clone();
-        window.focus(&focus, cx);
+    cx.set_global(OpeningMainWindow {
+        opening: true,
+        pending_actions: after.into_iter().collect(),
     });
-    cx.activate(true);
+    let options = chrome::window_options(
+        chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE)
+            .min((1000.0, 600.0))
+            .display(display),
+        cx,
+    );
+    let pending = cx.open_window(options, |window, cx| {
+        e2e::startup("window");
+        // The strip's default-browser chip follows the OS's answer,
+        // and the theme its appearance.
+        default_browser::watch(window, cx);
+        appearance::watch(window);
+        let view = cx.new(PwrRoute::new);
+        // And the Rules screen follows rules.json.
+        view.update(cx, |this, cx| this.watch_activation(window, cx));
+        view
+    });
+    aux_window::when_opened(cx, pending, |result, cx| {
+        let actions = if cx.has_global::<OpeningMainWindow>() {
+            let state = cx.global_mut::<OpeningMainWindow>();
+            state.opening = false;
+            std::mem::take(&mut state.pending_actions)
+        } else {
+            Vec::new()
+        };
+        let window = match result {
+            Ok(window) => window,
+            Err(error) => {
+                log::warn!("could not open the PwrRoute window: {error}");
+                return;
+            }
+        };
+        e2e::startup("opened");
+        // The window owns the keyboard from the first frame: Overview's Esc,
+        // and the Rules list's arrows once the reader goes there.
+        let opened = window.update(cx, |this, window, cx| {
+            let focus = this.focus.clone();
+            window.focus(&focus, cx);
+            for action in actions {
+                action(this, window, cx);
+            }
+        });
+        if opened.is_ok() {
+            cx.activate(true);
+        }
+    });
 }
 
 #[cfg(test)]

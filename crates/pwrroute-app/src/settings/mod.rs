@@ -41,11 +41,10 @@ use crate::theme::px;
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, Context, Div,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, ClipboardItem, Context, Div,
     ElementId, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement, KeyBinding,
     ParentElement as _, Render, ScrollAnchor, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, point,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowHandle, div, point,
 };
 
 use self::controls::{Heading, Kind, button, card, separated};
@@ -83,9 +82,6 @@ const WINDOW_SIZE: (f32, f32) = (1060.0, 760.0);
 
 /// PwrGit's Settings minimum.
 const MIN_SIZE: (f32, f32) = (760.0, 520.0);
-
-/// Where AppKit puts the close button: the main window's place.
-const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 13.0);
 
 /// The element id of the window's root, for tests and the inspector.
 pub const ROOT_ID: &str = "settings-root";
@@ -225,9 +221,26 @@ impl Default for SettingsHost {
     }
 }
 
+#[derive(Default)]
+enum WindowState {
+    #[default]
+    Closed,
+    Opening(Option<Pane>),
+    Open(WindowHandle<SettingsWindow>, gpui_kit::EntityId),
+}
+
 /// The open Settings window, if any.
 #[derive(Default)]
-struct OpenWindow(Option<WindowHandle<SettingsWindow>>);
+struct OpenWindow(WindowState);
+
+impl OpenWindow {
+    fn handle(&self) -> Option<WindowHandle<SettingsWindow>> {
+        match self.0 {
+            WindowState::Open(handle, _) => Some(handle),
+            WindowState::Closed | WindowState::Opening(_) => None,
+        }
+    }
+}
 
 impl Global for OpenWindow {}
 
@@ -243,8 +256,18 @@ pub fn install(cx: &mut App) {
 
 /// Open Settings, or bring the open window forward; `pane` picks a page.
 pub fn open(cx: &mut App, pane: Option<Pane>) {
-    let existing = cx.try_global::<OpenWindow>().and_then(|open| open.0);
-    if let Some(handle) = existing {
+    if matches!(
+        cx.try_global::<OpenWindow>().map(|open| &open.0),
+        Some(WindowState::Opening(_))
+    ) {
+        if let WindowState::Opening(ref mut pending_pane) = cx.global_mut::<OpenWindow>().0
+            && pane.is_some()
+        {
+            *pending_pane = pane;
+        }
+        return;
+    }
+    if let Some(handle) = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) {
         let shown = handle.update(cx, |view, window, cx| {
             if let Some(pane) = pane {
                 view.show(pane, cx);
@@ -256,6 +279,7 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
             return;
         }
     }
+    cx.set_global(OpenWindow(WindowState::Opening(pane)));
     let (model, on_request) = cx.try_global::<SettingsHost>().map_or_else(
         || {
             let host = SettingsHost::default();
@@ -263,47 +287,70 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
         },
         |host| (host.model.clone(), host.on_request.clone()),
     );
-    let display = crate::placement::display_for_new_window(cx);
-    let bounds = Bounds::centered(
-        display,
-        crate::zoom::window_size(display, WINDOW_SIZE, cx),
+    let options = crate::chrome::window_options(
+        crate::chrome::WindowSpec::new("PwrRoute Settings", WINDOW_SIZE).min(MIN_SIZE),
         cx,
     );
-    let handle = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id: display,
-            titlebar: Some(TitlebarOptions {
-                title: Some("PwrRoute Settings".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
-            }),
-            app_id: Some("pwrroute".to_owned()),
-            window_min_size: Some(crate::zoom::min_size(display, MIN_SIZE, cx)),
-            ..Default::default()
-        },
-        |window, cx| {
-            let model = model(window, cx);
-            cx.new(|cx| {
-                let mut view = SettingsWindow::new(model, on_request, cx);
-                if let Some(pane) = pane {
-                    view.pane = pane;
-                }
-                view
-            })
-        },
-    );
-    match handle {
+    let pending = cx.open_window(options, move |window, cx| {
+        let model = model(window, cx);
+        cx.new(|cx| {
+            let mut view = SettingsWindow::new(model, on_request, cx);
+            // Defer lazy `LoadPane` until `when_opened` publishes
+            // `WindowState::Open(handle)` so `load_future` never drops the
+            // initial pane's load during `open_window_sync`'s first draw.
+            view.ready = false;
+            if let Some(pane) = pane {
+                view.pane = pane;
+            }
+            view
+        })
+    });
+    crate::aux_window::when_opened(cx, pending, move |result, cx| match result {
         Ok(handle) => {
-            let _ = handle.update(cx, |view, window, cx| {
+            let requested_pane = cx.try_global::<OpenWindow>().and_then(|open| match open.0 {
+                WindowState::Opening(requested) => requested,
+                WindowState::Closed | WindowState::Open(_, _) => None,
+            });
+            let Ok(entity) = handle.entity(cx) else {
+                if matches!(
+                    cx.try_global::<OpenWindow>().map(|open| &open.0),
+                    Some(WindowState::Opening(_))
+                ) {
+                    cx.set_global(OpenWindow(WindowState::Closed));
+                }
+                return;
+            };
+            cx.set_global(OpenWindow(WindowState::Open(handle, entity.entity_id())));
+            let opened = handle.update(cx, |view, window, cx| {
+                view.ready = true;
+                if let Some(pane) = requested_pane
+                    && view.pane != pane
+                {
+                    view.show(pane, cx);
+                }
+                let pane = view.pane;
+                if view.model.pending.contains(&pane) && view.requested.insert(pane) {
+                    view.request(SettingsRequest::LoadPane(pane), window, cx);
+                }
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
             });
-            cx.set_global(OpenWindow(Some(handle)));
-            cx.activate(true);
+            if opened.is_ok() {
+                cx.activate(true);
+            } else if cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) == Some(handle) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
         }
-        Err(error) => log::warn!("could not open Settings: {error}"),
-    }
+        Err(error) => {
+            if matches!(
+                cx.try_global::<OpenWindow>().map(|open| &open.0),
+                Some(WindowState::Opening(_))
+            ) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
+            log::warn!("could not open Settings: {error}");
+        }
+    });
 }
 
 /// Whether a Settings window is open: a producer that reads files to
@@ -327,7 +374,7 @@ pub fn update(cx: &mut App, edit: impl FnOnce(&mut SettingsModel)) {
 /// [`update`], redrawing only when `edit` says it changed something:
 /// for a producer that reports on a poll.
 pub fn update_if(cx: &mut App, edit: impl FnOnce(&mut SettingsModel) -> Option<()>) {
-    let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+    let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
     if let Some(handle) = open {
         let _ = handle.update(cx, |view, _, cx| {
             if edit(&mut view.model).is_some() {
@@ -344,7 +391,7 @@ pub fn reload(cx: &mut App, pane: Pane) {
 }
 
 fn reload_now(cx: &mut App, pane: Pane) {
-    let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+    let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
     if let Some(handle) = open {
         let _ = handle.update(cx, |view, _, cx| {
             if let Some(load) = view.loads.get_mut(&pane) {
@@ -364,7 +411,7 @@ fn reload_now(cx: &mut App, pane: Pane) {
 
 pub fn problem(cx: &mut App, pane: Pane, problem: String) {
     cx.defer(move |cx| {
-        let open = cx.try_global::<OpenWindow>().and_then(|open| open.0);
+        let open = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle);
         if let Some(handle) = open {
             let _ = handle.update(cx, |view, _, cx| {
                 if let Some(load) = view.loads.get_mut(&pane) {
@@ -445,7 +492,7 @@ fn load_future<T: Send + 'static>(
     produce: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
     apply: impl FnOnce(&mut SettingsModel, T, &mut App) + 'static,
 ) {
-    let Some(handle) = cx.try_global::<OpenWindow>().and_then(|open| open.0) else {
+    let Some(handle) = cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) else {
         return;
     };
     let Ok(start) = handle.update(cx, |view, _, _| match view.loads.get_mut(&pane) {
@@ -478,7 +525,7 @@ fn load_future<T: Send + 'static>(
             jobs.0.insert(
                 pane,
                 Some(Box::new(move |cx| {
-                    if cx.try_global::<OpenWindow>().and_then(|open| open.0) == Some(handle) {
+                    if cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) == Some(handle) {
                         let ready = handle
                             .update(cx, |view, _, cx| {
                                 if matches!(view.loads.remove(&pane), Some(PaneLoad::Queued(false)))
@@ -548,6 +595,9 @@ pub struct SettingsWindow {
     menu_bar: Entity<MenuBar>,
     pub pane: Pane,
     pub model: SettingsModel,
+    /// `false` during `settings::open`'s first draw, before `OpenWindow` holds
+    /// the handle and `load_future` can accept `LoadPane`.
+    ready: bool,
     requested: HashSet<Pane>,
     loads: HashMap<Pane, PaneLoad>,
     /// Cards folded shut, by id. A reading position, not a preference, so
@@ -577,6 +627,16 @@ impl SettingsWindow {
         on_request: RequestHandler,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        let entity_id = cx.entity_id();
+        cx.on_release(move |_, cx| {
+            if matches!(
+                cx.try_global::<OpenWindow>().map(|open| &open.0),
+                Some(WindowState::Open(_, open_id)) if *open_id == entity_id
+            ) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
+        })
+        .detach();
         let agents = local_agents::State::new(cx);
         let privacy = privacy::State::new(&model.privacy, cx);
         let configuration = configuration::State::new(cx);
@@ -589,6 +649,7 @@ impl SettingsWindow {
             // Browsers, not About: it is the pane people open Settings for.
             pane: Pane::Browsers,
             model,
+            ready: true,
             requested: HashSet::new(),
             loads: HashMap::new(),
             collapsed: HashSet::new(),
@@ -731,7 +792,7 @@ impl SettingsWindow {
     fn pane_body(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
         let pane = self.pane;
         if self.model.pending.contains(&pane) || self.model.problems.contains_key(&pane) {
-            if self.model.pending.contains(&pane) && self.requested.insert(pane) {
+            if self.ready && self.model.pending.contains(&pane) && self.requested.insert(pane) {
                 self.request(SettingsRequest::LoadPane(pane), window, cx);
             }
             let problem = self.model.problems.get(&pane);
@@ -798,7 +859,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let pane = self.pane;
         let body = self.pane_body(window, cx);
-        div()
+        let root = div()
             .id(ROOT_ID)
             .role(gpui_kit::Role::Pane)
             .aria_label("Settings")
@@ -834,7 +895,8 @@ impl Render for SettingsWindow {
                                     .test_support(),
                             ),
                     ),
-            )
+            );
+        crate::chrome::window_frame(root, window, cx)
     }
 }
 

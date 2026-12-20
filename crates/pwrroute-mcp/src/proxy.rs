@@ -127,7 +127,6 @@ fn ended(result: io::Result<u64>) -> io::Result<()> {
 }
 
 /// The whole `pwrroute mcp` command, for the app's `main` to dispatch to.
-#[must_use]
 pub fn main() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

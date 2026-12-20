@@ -14,7 +14,7 @@
 # Rerun it whenever VPK_VERSION changes, then `cargo xtask licenses`. Check
 # the license ids it prints against deny.toml: a new id is a legal decision.
 #
-# Needs git, cargo, cargo-about and perl.
+# Needs git, cargo, Node.js, perl and `node scripts/ci/cargo-about.cjs install`.
 #
 # usage: scripts/release/velopack-notices.sh
 set -euo pipefail
@@ -46,7 +46,7 @@ if [ -n "$(comm -13 "$work/upstream.txt" "$work/trimmed.txt")" ]; then
   exit 1
 fi
 
-cargo about generate -c "$repo/about.toml" "$repo/licenses/velopack.hbs" \
+node "$repo/scripts/ci/cargo-about.cjs" generate -c "$repo/about.toml" "$repo/licenses/velopack.hbs" \
   --target x86_64-pc-windows-msvc --target aarch64-apple-darwin --target x86_64-apple-darwin \
   --workspace --locked --fail -o "$work/crates.txt"
 
