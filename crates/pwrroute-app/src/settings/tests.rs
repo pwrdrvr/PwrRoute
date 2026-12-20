@@ -1683,3 +1683,42 @@ fn a_config_the_folder_lacks_is_named_with_where_to_fix_it(cx: &mut TestAppConte
     assert!(visible(cx, super::sync::MISSING_CONFIG_ID));
     assert!(!visible(cx, super::sync::USE_CONFIG_ID));
 }
+
+#[gpui_kit::test]
+fn opening_settings_coalesces_pending_pane_without_dropping_initial_load(cx: &mut TestAppContext) {
+    let requests = Requests::default();
+    let recorded = requests.clone();
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        super::install(cx);
+        cx.set_global(SettingsHost {
+            model: Rc::new(|_, _| {
+                let mut model = fixtures::model();
+                model.pending.insert(Pane::Browsers);
+                model.pending.insert(Pane::ShortLinks);
+                model
+            }),
+            on_request: Rc::new(move |request, _, _| recorded.borrow_mut().push(request.clone())),
+        });
+        super::open(cx, Some(Pane::Browsers));
+        super::open(cx, Some(Pane::ShortLinks));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *requests.borrow(),
+        [SettingsRequest::LoadPane(Pane::ShortLinks)],
+        "only the final requested pane should emit LoadPane once OpenWindow is Open"
+    );
+    let handle = settings_windows(cx)[0];
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    click(cx, Pane::Browsers.nav_id());
+    draw(cx);
+    assert_eq!(
+        *requests.borrow(),
+        [
+            SettingsRequest::LoadPane(Pane::ShortLinks),
+            SettingsRequest::LoadPane(Pane::Browsers),
+        ],
+        "switching back to the superseded initial pane must still emit LoadPane"
+    );
+}

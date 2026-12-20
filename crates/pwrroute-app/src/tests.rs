@@ -8646,3 +8646,33 @@ fn review_regression_example_commands_are_bounded_and_finish_in_order(cx: &mut T
             .contains(&"https://tickets.example.com/save-39".to_owned())
     );
 }
+
+#[gpui_kit::test]
+fn closed_main_window_runs_navigation_and_handles_quit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        crate::tray::show_screen(Screen::Activity, cx);
+    });
+    cx.run_until_parked();
+    let main = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<PwrRoute>())
+            .expect("main window opened asynchronously")
+    });
+    assert_eq!(
+        main.read_with(cx, |app, _| app.screen).unwrap(),
+        Screen::Activity,
+        "show_screen must navigate once the closed main window opens"
+    );
+    main.update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    // Opening the main window while quitting must log cleanly without panicking.
+    cx.update(|cx| {
+        cx.quit();
+        crate::show_main_window_on(None, cx);
+    });
+    cx.run_until_parked();
+}

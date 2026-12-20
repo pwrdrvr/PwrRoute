@@ -1039,3 +1039,33 @@ fn the_switch_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(focused(&mut opened), Some("switch"));
     assert_card_fits(&mut opened);
 }
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn cancelling_dropdown_open_closes_stale_dropdown_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        let model = super::install_for_test(TrayModel::fixture(SystemTime::now()), None, cx);
+        super::open_dropdown(
+            model,
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(28.0)),
+            None,
+            gpui_kit::px(600.0),
+            cx,
+        );
+        // Simulate a second tray click cancelling the pending open before
+        // completion settles.
+        super::click((0.0, 0.0), (22.0, 22.0), None, cx);
+        assert!(cx.global::<Tray>().dropdown_opening.is_none());
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(cx.global::<Tray>().dropdown.is_none());
+        assert!(
+            cx.windows()
+                .into_iter()
+                .all(|window| window.downcast::<Dropdown>().is_none()),
+            "cancelled tray dropdown must not stay orphaned"
+        );
+    });
+}

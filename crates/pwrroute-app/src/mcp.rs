@@ -675,16 +675,13 @@ pub fn handle_settings_request(request: &SettingsRequest, cx: &mut App) -> bool 
             refresh_settings(cx);
         }
         SettingsRequest::OpenActivity => {
-            crate::show_main_window(cx);
-            let main = cx
-                .windows()
-                .into_iter()
-                .find_map(|window| window.downcast::<crate::app::PwrRoute>());
-            if let Some(window) = main {
-                let _ = window.update(cx, |view, window, cx| {
+            crate::show_main_window_and(
+                None,
+                |view, window, cx| {
                     view.navigate(crate::app::Screen::Activity, window, cx);
-                });
-            }
+                },
+                cx,
+            );
         }
         SettingsRequest::NewCustomRole => {
             log::warn!("local agents: custom roles are not built yet");

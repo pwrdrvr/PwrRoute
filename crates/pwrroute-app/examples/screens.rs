@@ -440,7 +440,18 @@ mod portfolio;
 
 /// The approval outcome's "open PwrRoute": no main window here.
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 fn show_main_window(_: &mut gpui_kit::App) {}
+
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+fn show_main_window_and(
+    _: Option<gpui_kit::DisplayId>,
+    _: impl FnOnce(&mut app::PwrRoute, &mut gpui_kit::Window, &mut gpui_kit::Context<'_, app::PwrRoute>)
+    + 'static,
+    _: &mut gpui_kit::App,
+) {
+}
 
 /// Each window's fonts, the apps' icons when asked for, and the menus and
 /// shortcuts of the strip being drawn.

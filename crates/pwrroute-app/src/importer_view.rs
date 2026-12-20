@@ -470,6 +470,7 @@ fn show_attempt_with(
         crate::chrome::WindowSpec::new("PwrRoute", WINDOW_SIZE).min((980.0, 560.0)),
         cx,
     );
+    let my_request = request.clone();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
             let mut importer = Importer::new(model, cx);
@@ -487,7 +488,18 @@ fn show_attempt_with(
                 .and_then(|opening| opening.0.as_ref())
                 .is_some_and(|active| Rc::ptr_eq(active, &token));
             if !current {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
+                // Only remove the window if it still belongs to this stale
+                // open request: a newer call may have already reused it via
+                // `importer_window(cx)` before this callback ran.
+                let still_mine = window
+                    .read(cx)
+                    .is_ok_and(|this| Rc::ptr_eq(&this.request, &my_request));
+                if still_mine {
+                    let _ = window.update(cx, |this, window, _| {
+                        this.superseded = true;
+                        window.remove_window();
+                    });
+                }
                 let _ = tx.try_send(None);
                 return;
             }
@@ -520,6 +532,7 @@ pub struct Importer {
     pub model: ImportModel,
     loading: bool,
     request: Rc<()>,
+    superseded: bool,
     pub focus: FocusHandle,
     menu_bar: Entity<MenuBar>,
     /// First run opened it and waits to hear how it is left. Taken by
@@ -531,7 +544,13 @@ pub struct Importer {
 impl Importer {
     pub fn new(model: ImportModel, cx: &mut Context<'_, Self>) -> Self {
         cx.on_release(|this: &mut Self, cx| {
-            crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Import);
+            let another_active = cx
+                .try_global::<OpeningImporter>()
+                .is_some_and(|opening| opening.0.is_some())
+                || importer_window(cx).is_some();
+            if !this.superseded && !another_active {
+                crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Import);
+            }
             if let Some(from) = this.from_first_run.take() {
                 let outcome = this
                     .saved
@@ -545,6 +564,7 @@ impl Importer {
             model,
             loading: false,
             request: Rc::new(()),
+            superseded: false,
             focus: cx.focus_handle(),
             menu_bar: MenuBar::listed("Import Finicky Config", cx),
             from_first_run: None,
@@ -2778,6 +2798,42 @@ mod worker_integration_tests {
             assert!(view.saved.as_ref().unwrap().validate(cx).is_ok());
             receipt.invalidate();
             assert!(view.saved.as_ref().unwrap().validate(cx).is_err());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn overlapping_importer_opens_do_not_cancel_newer_import_or_close_window(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| crate::assets::load_fonts(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.js");
+        let second = dir.path().join("second.js");
+        std::fs::write(&first, "export default { defaultBrowser: 'Safari' }").unwrap();
+        std::fs::write(
+            &second,
+            "export default { defaultBrowser: 'Firefox', handlers: [{ match: 'example.com/*', browser: 'Arc' }] }",
+        )
+        .unwrap();
+        cx.update(|cx| {
+            open_inner(first.clone(), false, None, None, cx);
+            open_inner(second.clone(), false, None, None, cx);
+        });
+        cx.update(crate::engine_worker::settle);
+        cx.run_until_parked();
+        cx.update(crate::engine_worker::settle);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let importers: Vec<_> = cx
+                .windows()
+                .into_iter()
+                .filter_map(|window| window.downcast::<Importer>())
+                .collect();
+            assert_eq!(importers.len(), 1, "only the newer importer stays open");
+            let view = importers[0].read(cx).unwrap();
+            assert!(!view.loading, "newer import must not be cancelled");
+            assert_eq!(view.model.path, second);
+            assert_eq!(view.model.items.len(), 2);
         });
     }
 }

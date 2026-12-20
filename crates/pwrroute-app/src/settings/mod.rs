@@ -295,6 +295,10 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
         let model = model(window, cx);
         cx.new(|cx| {
             let mut view = SettingsWindow::new(model, on_request, cx);
+            // Defer lazy `LoadPane` until `when_opened` publishes
+            // `WindowState::Open(handle)` so `load_future` never drops the
+            // initial pane's load during `open_window_sync`'s first draw.
+            view.ready = false;
             if let Some(pane) = pane {
                 view.pane = pane;
             }
@@ -309,10 +313,15 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
             });
             cx.set_global(OpenWindow(WindowState::Open(handle)));
             let _ = handle.update(cx, |view, window, cx| {
+                view.ready = true;
                 if let Some(pane) = requested_pane
                     && view.pane != pane
                 {
                     view.show(pane, cx);
+                }
+                let pane = view.pane;
+                if view.model.pending.contains(&pane) && view.requested.insert(pane) {
+                    view.request(SettingsRequest::LoadPane(pane), window, cx);
                 }
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
@@ -573,6 +582,9 @@ pub struct SettingsWindow {
     menu_bar: Entity<MenuBar>,
     pub pane: Pane,
     pub model: SettingsModel,
+    /// `false` during `settings::open`'s first draw, before `OpenWindow` holds
+    /// the handle and `load_future` can accept `LoadPane`.
+    ready: bool,
     requested: HashSet<Pane>,
     loads: HashMap<Pane, PaneLoad>,
     /// Cards folded shut, by id. A reading position, not a preference, so
@@ -614,6 +626,7 @@ impl SettingsWindow {
             // Browsers, not About: it is the pane people open Settings for.
             pane: Pane::Browsers,
             model,
+            ready: true,
             requested: HashSet::new(),
             loads: HashMap::new(),
             collapsed: HashSet::new(),
@@ -749,7 +762,7 @@ impl SettingsWindow {
     fn pane_body(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
         let pane = self.pane;
         if self.model.pending.contains(&pane) || self.model.problems.contains_key(&pane) {
-            if self.model.pending.contains(&pane) && self.requested.insert(pane) {
+            if self.ready && self.model.pending.contains(&pane) && self.requested.insert(pane) {
                 self.request(SettingsRequest::LoadPane(pane), window, cx);
             }
             let problem = self.model.problems.get(&pane);

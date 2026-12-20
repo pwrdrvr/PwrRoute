@@ -44,7 +44,7 @@ use self::model::{
 use self::native::{NativeTray, TrayEvent};
 use crate::activity::{self, Feed};
 use crate::activity_actions::SheetFrom;
-use crate::app::{PwrRoute, Screen};
+use crate::app::Screen;
 use crate::default_browser;
 use crate::widgets::badge_for;
 
@@ -169,7 +169,7 @@ struct Tray {
         not(target_os = "macos"),
         allow(dead_code, reason = "only macOS has the dropdown")
     )]
-    dropdown_opening: Option<gpui_kit::Task<()>>,
+    dropdown_opening: Option<Rc<()>>,
     #[cfg_attr(
         not(target_os = "macos"),
         allow(dead_code, reason = "only macOS has the dropdown")
@@ -636,21 +636,45 @@ fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx
             gpui_kit::px(f32::MAX),
         ),
     };
+    open_dropdown(model, origin, display, max_height, cx);
+}
+
+#[cfg(target_os = "macos")]
+fn open_dropdown(
+    model: Entity<TrayModel>,
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    display: Option<gpui_kit::DisplayId>,
+    max_height: gpui_kit::Pixels,
+    cx: &mut App,
+) {
+    let token = Rc::new(());
+    cx.global_mut::<Tray>().dropdown_opening = Some(token.clone());
     let pending = dropdown::open(model, origin, display, max_height, cx);
-    let task = cx.spawn(async move |cx| {
-        let opened = pending.await;
-        cx.update(|cx| {
-            if cx.has_global::<Tray>() {
-                let tray = cx.global_mut::<Tray>();
-                tray.dropdown_opening = None;
-                match opened {
-                    Ok(window) => tray.dropdown = Some(window),
-                    Err(error) => log::warn!("could not open the tray dropdown: {error}"),
-                }
+    crate::aux_window::when_opened(cx, pending, move |opened, cx| match opened {
+        Ok(window) => {
+            let current = cx
+                .try_global::<Tray>()
+                .and_then(|tray| tray.dropdown_opening.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token));
+            if !current {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
             }
-        });
+            let tray = cx.global_mut::<Tray>();
+            tray.dropdown_opening = None;
+            tray.dropdown = Some(window);
+        }
+        Err(error) => {
+            if cx
+                .try_global::<Tray>()
+                .and_then(|tray| tray.dropdown_opening.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &token))
+            {
+                cx.global_mut::<Tray>().dropdown_opening = None;
+            }
+            log::warn!("could not open the tray dropdown: {error}");
+        }
     });
-    cx.global_mut::<Tray>().dropdown_opening = Some(task);
 }
 
 /// A left click on the icon: Windows and Linux open the window, as a
@@ -724,14 +748,11 @@ pub fn show_screen(screen: Screen, cx: &mut App) {
 /// [`show_screen`], opening the window on `display` when it is closed:
 /// first run hands over on the display its own window was on.
 pub fn show_screen_on(screen: Screen, display: Option<gpui_kit::DisplayId>, cx: &mut App) {
-    crate::show_main_window_on(display, cx);
-    let main = cx
-        .windows()
-        .iter()
-        .find_map(|window| window.downcast::<PwrRoute>());
-    if let Some(main) = main {
-        let _ = main.update(cx, |app, window, cx| app.navigate(screen, window, cx));
-    }
+    crate::show_main_window_and(
+        display,
+        move |app, window, cx| app.navigate(screen, window, cx),
+        cx,
+    );
 }
 
 /// Pause routing, or resume it: the router first, then the model both
@@ -1080,20 +1101,18 @@ pub fn make_rule_for(id: DispatchId, cx: &mut App) {
 /// The main window on Activity with Add a rule open for `id`, saying where
 /// the sheet came from.
 fn open_rule_sheet(id: DispatchId, from_where: SheetFrom, cx: &mut App) {
-    show_screen(Screen::Activity, cx);
-    let main = cx
-        .windows()
-        .iter()
-        .find_map(|window| window.downcast::<PwrRoute>());
-    if let Some(main) = main {
-        let key = crate::activity::RowKey {
-            id,
-            journaled: false,
-        };
-        let _ = main.update(cx, |app, window, cx| {
+    let key = crate::activity::RowKey {
+        id,
+        journaled: false,
+    };
+    crate::show_main_window_and(
+        None,
+        move |app, window, cx| {
+            app.navigate(Screen::Activity, window, cx);
             app.add_rule_from(key, from_where, window, cx);
-        });
-    }
+        },
+        cx,
+    );
 }
 
 /// Copy link: the held link as its record keeps it.

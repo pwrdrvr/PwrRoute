@@ -887,44 +887,39 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
         })
     });
     let open_token = request.clone();
-    let open_task = cx.spawn(async move |cx| {
-        let opened = pending.await;
-        cx.update(|cx| match opened {
-            Ok(window) => {
-                if !cx
-                    .try_global::<Opening>()
-                    .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
-                {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                    return;
-                }
-                let opening = cx.global_mut::<Opening>();
-                opening.window = Some(window);
-                opening._open_task = None;
-                cx.activate(true);
-                if let Some(error) = crate::browser_scan::error(cx) {
-                    let _ = window.update(cx, |view, _, cx| {
-                        view.failure = Some(error);
-                        cx.notify();
-                    });
-                }
+    crate::aux_window::when_opened(cx, pending, move |opened, cx| match opened {
+        Ok(window) => {
+            if !cx
+                .try_global::<Opening>()
+                .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
+            {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
             }
-            Err(error) => {
-                log::warn!("could not open the setup preparing window: {error}");
-                if cx
-                    .try_global::<Opening>()
-                    .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
-                {
-                    cx.remove_global::<Opening>();
-                    crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Config);
-                }
+            let opening = cx.global_mut::<Opening>();
+            opening.window = Some(window);
+            cx.activate(true);
+            if let Some(error) = crate::browser_scan::error(cx) {
+                let _ = window.update(cx, |view, _, cx| {
+                    view.failure = Some(error);
+                    cx.notify();
+                });
             }
-        });
+        }
+        Err(error) => {
+            log::warn!("could not open the setup preparing window: {error}");
+            if cx
+                .try_global::<Opening>()
+                .is_some_and(|opening| Rc::ptr_eq(&opening.request, &open_token))
+            {
+                cx.remove_global::<Opening>();
+                crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Config);
+            }
+        }
     });
     cx.set_global(Opening {
         request: request.clone(),
         window: None,
-        _open_task: Some(open_task),
         facts,
         config: config.clone(),
         config_ready: config.is_none(),
@@ -988,7 +983,6 @@ fn prepare(facts: Facts, config: Option<PathBuf>, cx: &mut App) {
 struct Opening {
     request: Rc<()>,
     window: Option<WindowHandle<Preparing>>,
-    _open_task: Option<gpui_kit::Task<()>>,
     facts: Facts,
     config: Option<PathBuf>,
     config_ready: bool,
@@ -2808,5 +2802,51 @@ mod tests {
     fn review_regression_preparing_is_a_dock_window(cx: &mut TestAppContext) {
         cx.add_window_view(|_, cx| Preparing::new(cx));
         cx.update(|cx| assert!(crate::dock::has_dock_window(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn removing_opening_while_preparing_is_pending_closes_stale_window(cx: &mut TestAppContext) {
+        let (_release, wait) =
+            async_channel::bounded::<Result<Vec<crate::browser_scan::DetectedApp>, String>>(1);
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            crate::browser_scan::install(
+                pwrroute_browsers::Env::fixture(
+                    pwrroute_browsers::Platform::current(),
+                    std::env::temp_dir(),
+                ),
+                cx,
+            );
+            crate::browser_scan::set_test_producer(
+                cx,
+                std::sync::Arc::new(move || {
+                    let wait = wait.clone();
+                    Box::pin(async move {
+                        wait.recv()
+                            .await
+                            .unwrap_or_else(|_| Err("cancelled".into()))
+                    })
+                }),
+            );
+            install(cx);
+            let _ = crate::browser_scan::apps(cx);
+            let mut facts = facts();
+            facts.finicky = None;
+            facts.browsers.clear();
+            prepare(facts, None, cx);
+            // Simulate finish_opening / restart_opening removing Opening
+            // before Preparing's when_opened callback has settled.
+            assert!(cx.has_global::<Opening>());
+            cx.remove_global::<Opening>();
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                cx.windows()
+                    .into_iter()
+                    .all(|window| window.downcast::<Preparing>().is_none()),
+                "stale Preparing window must be closed, not orphaned"
+            );
+        });
     }
 }
