@@ -256,9 +256,13 @@ pub fn is_transport_error(error: &ureq::Error) -> bool {
 }
 
 fn agent() -> Agent {
+    // Keep the existing ring provider; rustls deprecates it because it does
+    // not offer post-quantum key exchange.
+    #[allow(deprecated)]
+    let crypto_provider = rustls::crypto::ring::default_provider();
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(crypto_provider))
         .root_certs(RootCerts::PlatformVerifier)
         .build();
     Agent::config_builder()

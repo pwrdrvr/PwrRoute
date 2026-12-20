@@ -33,9 +33,13 @@ impl Default for HttpNetwork {
 
 impl HttpNetwork {
     pub fn new() -> Self {
+        // Keep the existing ring provider across this dependency update. Rustls
+        // deprecates it because it does not offer post-quantum key exchange.
+        #[allow(deprecated)]
+        let crypto_provider = rustls::crypto::ring::default_provider();
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(crypto_provider))
             .root_certs(RootCerts::PlatformVerifier)
             .build();
         let agent = Agent::config_builder()
