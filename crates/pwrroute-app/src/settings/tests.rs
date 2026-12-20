@@ -1673,3 +1673,57 @@ fn a_config_the_folder_lacks_is_named_with_where_to_fix_it(cx: &mut TestAppConte
     assert!(visible(cx, super::sync::MISSING_CONFIG_ID));
     assert!(!visible(cx, super::sync::USE_CONFIG_ID));
 }
+
+fn assert_unique_a11y_labels(cx: &mut VisualTestContext, label: &str) {
+    let ((), recorded) = crate::accessibility::record_label_ids(|| draw(cx));
+    assert!(
+        recorded.total > 0,
+        "{label}: expected rendered accessibility labels"
+    );
+    assert!(
+        recorded.duplicates.is_empty(),
+        "{label}: duplicate AccessKit label element-id paths:\n{}",
+        recorded
+            .duplicates
+            .iter()
+            .map(|dup| format!(
+                "  text={:?} path={:?} first={} dup={}",
+                dup.content, dup.path, dup.first_caller, dup.duplicate_caller
+            ))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[gpui_kit::test]
+fn every_settings_pane_renders_unique_a11y_label_paths(cx: &mut TestAppContext) {
+    // 1. Default fixture model covers every pane, including Browsers repeated
+    //    rows, Local Agents role tiles and sessions, and Config Files import
+    //    candidates and config file rows.
+    let (_view, cx, _) = settings(cx, |_| {});
+    for pane in Pane::ALL {
+        click(cx, pane.nav_id());
+        assert_unique_a11y_labels(cx, &format!("fixtures::model() / {pane:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn config_files_warnings_and_sync_conflicts_render_unique_a11y_label_paths(
+    cx: &mut TestAppContext,
+) {
+    let (_view, cx, _) = settings(cx, |model| {
+        let mut config = fixtures::configuration_everything_else_warnings();
+        config.import = fixtures::configuration().import;
+        config.option_notices = vec![
+            "logRequests is ignored; Activity retention lives in Privacy.".into(),
+            "checkForUpdate is ignored; updates live in Updates.".into(),
+        ];
+        model.configuration = config;
+        model.sync = fixtures::sync_conflict();
+    });
+    click(cx, Pane::Configuration.nav_id());
+    assert_unique_a11y_labels(cx, "configuration_everything_else_warnings");
+
+    click(cx, Pane::Sync.nav_id());
+    assert_unique_a11y_labels(cx, "sync_conflict");
+}

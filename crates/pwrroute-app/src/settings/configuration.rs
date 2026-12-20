@@ -469,25 +469,34 @@ fn import_card(
     );
     // A summary: the verdicts, read-only. The importer itself (Review,
     // Place, Choose source) is where rules are picked.
-    let lines = plan.candidates.iter().map(|candidate| {
-        let verdict = if candidate.importable {
-            chip("Imports", Tone::Ok)
-        } else {
-            chip("Stays JS", Tone::Warn)
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .py(px(7.0))
-            .border_b_1()
-            .border_color(theme::border_faint())
-            .child(summary(candidate))
-            // A grid item stretches: the chip fills its 100px column.
-            .child(div().w(px(100.0)).flex_none().flex().child(verdict.flex_1()))
+    let lines = plan
+        .candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let verdict = if candidate.importable {
+                chip("Imports", Tone::Ok)
+            } else {
+                chip("Stays JS", Tone::Warn)
+            };
+            // Candidate verdicts and `fn` tags repeat down the card, so each row
+            // needs its own id.
+            crate::accessibility::keyed(
+                div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(7.0))
+                .border_b_1()
+                .border_color(theme::border_faint())
+                .child(summary(candidate))
+                // A grid item stretches: the chip fills its 100px column.
+                .child(div().w(px(100.0)).flex_none().flex().child(verdict.flex_1())),
+                ("candidate", index),
+            )
             .into_any_element()
-    });
+        });
     let stays = plan.stays_js();
     let actions = row_actions()
         .mt(px(6.0))
@@ -662,9 +671,17 @@ fn everything_else_field(
             field_model
                 .warnings
                 .iter()
+                .enumerate()
                 .fold(
                     div().id(WARNINGS_ID).flex().flex_col().gap(px(2.0)),
-                    |list, warning| list.child(warning_line(warning.clone(), style::warn_text())),
+                    |list, (index, warning)| {
+                        // Each warning line renders an identical "!" badge, so
+                        // each row needs its own id.
+                        list.child(crate::accessibility::keyed(
+                            warning_line(warning.clone(), style::warn_text()),
+                            ("warning", index),
+                        ))
+                    },
                 )
                 .test_support()
         });

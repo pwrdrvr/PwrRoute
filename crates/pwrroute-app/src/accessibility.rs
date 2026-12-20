@@ -82,6 +82,7 @@ pub fn keyed(mut row: Div, key: impl Into<ElementId>) -> Div {
 /// A real AccessKit Label, including for text assembled by the app's helpers.
 /// Parent element ids disambiguate repeated rows; content and call site keep
 /// separate labels within one row separate without a global counter.
+#[cfg(not(test))]
 #[track_caller]
 pub fn label(content: impl Into<SharedString>) -> gpui_kit::Text {
     let content = content.into();
@@ -89,6 +90,181 @@ pub fn label(content: impl Into<SharedString>) -> gpui_kit::Text {
     std::panic::Location::caller().hash(&mut hash);
     content.hash(&mut hash);
     gpui_kit::Text::new(ElementId::Integer(hash.finish()), content)
+}
+
+#[cfg(test)]
+#[track_caller]
+pub fn label(content: impl Into<SharedString>) -> TrackedLabel {
+    let content = content.into();
+    let caller = std::panic::Location::caller();
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    caller.hash(&mut hash);
+    content.hash(&mut hash);
+    TrackedLabel {
+        inner: gpui_kit::Text::new(ElementId::Integer(hash.finish()), content.clone()),
+        content,
+        caller,
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct DuplicateLabel {
+    pub path: gpui_kit::GlobalElementId,
+    pub content: SharedString,
+    pub first_caller: &'static std::panic::Location<'static>,
+    pub duplicate_caller: &'static std::panic::Location<'static>,
+}
+
+#[cfg(test)]
+pub(crate) struct RecordedLabels {
+    pub total: usize,
+    pub duplicates: Vec<DuplicateLabel>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct LabelRecorder {
+    total: usize,
+    seen: std::collections::HashMap<
+        gpui_kit::GlobalElementId,
+        &'static std::panic::Location<'static>,
+    >,
+    duplicates: Vec<DuplicateLabel>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LABEL_RECORDER: std::cell::RefCell<Option<LabelRecorder>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Record every [`label`] element's [`gpui_kit::GlobalElementId`] prepainted
+/// during `f` and report any duplicate paths. GPUI hashes that exact element-id
+/// path into the AccessKit `NodeId` and asserts on duplicates in debug builds.
+#[cfg(test)]
+pub(crate) fn record_label_ids<R>(f: impl FnOnce() -> R) -> (R, RecordedLabels) {
+    struct Restore(Option<LabelRecorder>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LABEL_RECORDER.with(|cell| {
+                *cell.borrow_mut() = self.0.take();
+            });
+        }
+    }
+
+    let previous = LABEL_RECORDER.with(|cell| cell.borrow_mut().replace(LabelRecorder::default()));
+    let _restore = Restore(previous);
+    let result = f();
+    let recorded = LABEL_RECORDER
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default();
+    (
+        result,
+        RecordedLabels {
+            total: recorded.total,
+            duplicates: recorded.duplicates,
+        },
+    )
+}
+
+#[cfg(test)]
+pub struct TrackedLabel {
+    inner: gpui_kit::Text,
+    content: SharedString,
+    caller: &'static std::panic::Location<'static>,
+}
+
+#[cfg(test)]
+impl IntoElement for TrackedLabel {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+#[cfg(test)]
+impl gpui_kit::Element for TrackedLabel {
+    type RequestLayoutState = <gpui_kit::Text as gpui_kit::Element>::RequestLayoutState;
+    type PrepaintState = <gpui_kit::Text as gpui_kit::Element>::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        gpui_kit::Element::id(&self.inner)
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        Some(self.caller)
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
+        self.inner.write_a11y_info(node);
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&gpui_kit::GlobalElementId>,
+        inspector_id: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, Self::RequestLayoutState) {
+        self.inner.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&gpui_kit::GlobalElementId>,
+        inspector_id: Option<&gpui_kit::InspectorElementId>,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        LABEL_RECORDER.with(|cell| {
+            if let Some(recorder) = cell.borrow_mut().as_mut() {
+                let path = id
+                    .expect("accessibility::label always supplies an ElementId")
+                    .clone();
+                recorder.total += 1;
+                if let Some(&first_caller) = recorder.seen.get(&path) {
+                    recorder.duplicates.push(DuplicateLabel {
+                        path,
+                        content: self.content.clone(),
+                        first_caller,
+                        duplicate_caller: self.caller,
+                    });
+                } else {
+                    recorder.seen.insert(path, self.caller);
+                }
+            }
+        });
+        self.inner
+            .prepaint(id, inspector_id, bounds, request_layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&gpui_kit::GlobalElementId>,
+        inspector_id: Option<&gpui_kit::InspectorElementId>,
+        bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner.paint(
+            id,
+            inspector_id,
+            bounds,
+            request_layout,
+            prepaint,
+            window,
+            cx,
+        );
+    }
 }
 
 /// A menu with a scoped Tab order and wrapping arrow navigation. State exists
