@@ -457,7 +457,7 @@ fn show_attempt_with(
         let _ = tx.try_send(Some(window));
         return rx;
     }
-    let token = Rc::new(());
+    let token = request.clone();
     cx.set_global(OpeningImporter(Some(token.clone())));
     if !loading {
         crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Import);
@@ -504,9 +504,15 @@ fn show_attempt_with(
                 return;
             }
             cx.set_global(OpeningImporter(None));
-            let _ = window.update(cx, |this, window, cx| window.focus(&this.focus, cx));
-            cx.activate(true);
-            let _ = tx.try_send(Some(window));
+            if window
+                .update(cx, |this, window, cx| window.focus(&this.focus, cx))
+                .is_ok()
+            {
+                cx.activate(true);
+                let _ = tx.try_send(Some(window));
+            } else {
+                let _ = tx.try_send(None);
+            }
         }
         // First run would otherwise wait on Importing… for good.
         Err(error) => {
@@ -544,6 +550,13 @@ pub struct Importer {
 impl Importer {
     pub fn new(model: ImportModel, cx: &mut Context<'_, Self>) -> Self {
         cx.on_release(|this: &mut Self, cx| {
+            if cx
+                .try_global::<OpeningImporter>()
+                .and_then(|opening| opening.0.as_ref())
+                .is_some_and(|active| Rc::ptr_eq(active, &this.request))
+            {
+                cx.set_global(OpeningImporter(None));
+            }
             let another_active = cx
                 .try_global::<OpeningImporter>()
                 .is_some_and(|opening| opening.0.is_some())
@@ -2834,6 +2847,78 @@ mod worker_integration_tests {
             assert!(!view.loading, "newer import must not be cancelled");
             assert_eq!(view.model.path, second);
             assert_eq!(view.model.items.len(), 2);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_importer_before_when_opened_cancels_import_and_clears_opening(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        struct Gate(Option<std::sync::mpsc::Sender<()>>);
+        impl Drop for Gate {
+            fn drop(&mut self) {
+                if let Some(send) = self.0.take() {
+                    let _ = send.send(());
+                }
+            }
+        }
+        cx.update(|cx| crate::assets::load_fonts(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("finicky.js");
+        std::fs::write(&path, "export default { defaultBrowser: 'Safari' }").unwrap();
+
+        let (entered, started) = std::sync::mpsc::channel();
+        let (send, receive) = std::sync::mpsc::channel();
+        let gate = Gate(Some(send));
+        let _blocked = cx.update(|cx| {
+            crate::engine_worker::service(cx).once(crate::engine_worker::Lane::Config, move || {
+                entered.send(()).unwrap();
+                receive.recv().unwrap();
+            })
+        });
+        started.recv().unwrap();
+
+        let done_calls = Rc::new(std::cell::Cell::new(0usize));
+        let done_calls_cb = done_calls.clone();
+        let from_first_run = FromFirstRun {
+            rules: Some(dir.path().join("rules.json")),
+            session: ImportSession::default(),
+            on_done: Rc::new(move |_, _| {
+                done_calls_cb.set(done_calls_cb.get() + 1);
+            }),
+        };
+
+        cx.update(|cx| {
+            open_inner(path.clone(), false, None, Some(from_first_run), cx);
+        });
+        // Single-step until `open_window_sync` creates the window, BEFORE
+        // `when_opened` clears `OpeningImporter`.
+        while cx.update(|cx| importer_window(cx).is_none()) {
+            assert!(cx.executor().tick(), "expected open_window task to run");
+        }
+        cx.update(|cx| {
+            let window = importer_window(cx).expect("importer window created");
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        });
+        // `on_release` flushes at the end of the close update, STILL before
+        // `when_opened` runs.
+        cx.update(|cx| {
+            assert!(
+                cx.try_global::<OpeningImporter>()
+                    .is_none_or(|opening| opening.0.is_none()),
+                "closing the importer before when_opened must clear OpeningImporter immediately"
+            );
+        });
+        drop(gate);
+        cx.update(crate::engine_worker::settle);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(importer_window(cx).is_none());
+            assert_eq!(
+                done_calls.get(),
+                1,
+                "from_first_run.on_done must fire exactly once"
+            );
         });
     }
 }

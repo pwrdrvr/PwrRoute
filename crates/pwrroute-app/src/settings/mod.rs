@@ -226,7 +226,7 @@ enum WindowState {
     #[default]
     Closed,
     Opening(Option<Pane>),
-    Open(WindowHandle<SettingsWindow>),
+    Open(WindowHandle<SettingsWindow>, gpui_kit::EntityId),
 }
 
 /// The open Settings window, if any.
@@ -236,7 +236,7 @@ struct OpenWindow(WindowState);
 impl OpenWindow {
     fn handle(&self) -> Option<WindowHandle<SettingsWindow>> {
         match self.0 {
-            WindowState::Open(handle) => Some(handle),
+            WindowState::Open(handle, _) => Some(handle),
             WindowState::Closed | WindowState::Opening(_) => None,
         }
     }
@@ -309,10 +309,19 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
         Ok(handle) => {
             let requested_pane = cx.try_global::<OpenWindow>().and_then(|open| match open.0 {
                 WindowState::Opening(requested) => requested,
-                WindowState::Closed | WindowState::Open(_) => None,
+                WindowState::Closed | WindowState::Open(_, _) => None,
             });
-            cx.set_global(OpenWindow(WindowState::Open(handle)));
-            let _ = handle.update(cx, |view, window, cx| {
+            let Ok(entity) = handle.entity(cx) else {
+                if matches!(
+                    cx.try_global::<OpenWindow>().map(|open| &open.0),
+                    Some(WindowState::Opening(_))
+                ) {
+                    cx.set_global(OpenWindow(WindowState::Closed));
+                }
+                return;
+            };
+            cx.set_global(OpenWindow(WindowState::Open(handle, entity.entity_id())));
+            let opened = handle.update(cx, |view, window, cx| {
                 view.ready = true;
                 if let Some(pane) = requested_pane
                     && view.pane != pane
@@ -326,7 +335,11 @@ pub fn open(cx: &mut App, pane: Option<Pane>) {
                 let focus = view.focus.clone();
                 window.focus(&focus, cx);
             });
-            cx.activate(true);
+            if opened.is_ok() {
+                cx.activate(true);
+            } else if cx.try_global::<OpenWindow>().and_then(OpenWindow::handle) == Some(handle) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
         }
         Err(error) => {
             if matches!(
@@ -614,6 +627,16 @@ impl SettingsWindow {
         on_request: RequestHandler,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        let entity_id = cx.entity_id();
+        cx.on_release(move |_, cx| {
+            if matches!(
+                cx.try_global::<OpenWindow>().map(|open| &open.0),
+                Some(WindowState::Open(_, open_id)) if *open_id == entity_id
+            ) {
+                cx.set_global(OpenWindow(WindowState::Closed));
+            }
+        })
+        .detach();
         let agents = local_agents::State::new(cx);
         let privacy = privacy::State::new(&model.privacy, cx);
         let configuration = configuration::State::new(cx);

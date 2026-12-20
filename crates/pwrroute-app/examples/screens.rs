@@ -268,7 +268,7 @@ enum TrayCommand {
 }
 
 #[cfg(target_os = "macos")]
-fn dropdown_closed(_: &mut gpui_kit::App) {}
+fn dropdown_closed(_: gpui_kit::WindowId, _: Option<&std::rc::Rc<()>>, _: &mut gpui_kit::App) {}
 
 // The dropdown's Incoming links controls and held links: drawn only.
 #[cfg(target_os = "macos")]

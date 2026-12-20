@@ -482,6 +482,17 @@ pub(crate) fn show_main_window_and(
 }
 
 fn show_main_window_impl(display: Option<DisplayId>, after: Option<AfterMainOpen>, cx: &mut App) {
+    if cx
+        .try_global::<OpeningMainWindow>()
+        .is_some_and(|opening| opening.opening)
+    {
+        if let Some(after) = after {
+            cx.global_mut::<OpeningMainWindow>()
+                .pending_actions
+                .push(after);
+        }
+        return;
+    }
     // Not `first()`: the Settings window, the tray dropdown or the first-run
     // window may be the only one open.
     let main = cx
@@ -496,17 +507,6 @@ fn show_main_window_impl(display: Option<DisplayId>, after: Option<AfterMainOpen
             }
         });
         cx.activate(true);
-        return;
-    }
-    if cx
-        .try_global::<OpeningMainWindow>()
-        .is_some_and(|opening| opening.opening)
-    {
-        if let Some(after) = after {
-            cx.global_mut::<OpeningMainWindow>()
-                .pending_actions
-                .push(after);
-        }
         return;
     }
     cx.set_global(OpeningMainWindow {
@@ -548,14 +548,16 @@ fn show_main_window_impl(display: Option<DisplayId>, after: Option<AfterMainOpen
         e2e::startup("opened");
         // The window owns the keyboard from the first frame: Overview's Esc,
         // and the Rules list's arrows once the reader goes there.
-        let _ = window.update(cx, |this, window, cx| {
+        let opened = window.update(cx, |this, window, cx| {
             let focus = this.focus.clone();
             window.focus(&focus, cx);
             for action in actions {
                 action(this, window, cx);
             }
         });
-        cx.activate(true);
+        if opened.is_ok() {
+            cx.activate(true);
+        }
     });
 }
 

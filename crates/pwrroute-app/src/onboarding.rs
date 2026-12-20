@@ -804,6 +804,7 @@ fn record_import(
 struct Open {
     window: WindowHandle<FirstRun>,
     _answers: Subscription,
+    _closed: Subscription,
 }
 
 /// Follow only completed snapshots; completion must never start a reread.
@@ -1155,7 +1156,7 @@ fn open_ready(facts: Facts, cx: &mut App) {
                 return;
             }
         };
-        let _ = window.update(cx, |view, window, cx| {
+        let opened = window.update(cx, |view, window, cx| {
             view.preselect(cx);
             default_browser::watch(window, cx);
             // Back from System Settings: read the profiles again. Not on the
@@ -1170,6 +1171,9 @@ fn open_ready(facts: Facts, cx: &mut App) {
             })
             .detach();
         });
+        if opened.is_err() {
+            return;
+        }
         let answers = default_browser::registrar(cx).map(|registrar| {
             cx.observe(&registrar, move |registrar, cx| {
                 let (state, waiting) = {
@@ -1184,18 +1188,20 @@ fn open_ready(facts: Facts, cx: &mut App) {
                 }
             })
         });
-        cx.on_window_closed(move |cx, id| {
+        let closed = cx.on_window_closed(move |cx, id| {
+            #[cfg(test)]
+            ON_WINDOW_CLOSED_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let open = cx.try_global::<Open>().map(|open| open.window.window_id());
             if open == Some(id) {
                 crate::engine_worker::cancel_service(cx, crate::engine_worker::Lane::Onboarding);
                 cx.remove_global::<Open>();
                 mark_completed(pwrroute_os::data_dir().as_deref());
             }
-        })
-        .detach();
+        });
         cx.set_global(Open {
             window,
             _answers: answers.unwrap_or_else(|| Subscription::new(|| {})),
+            _closed: closed,
         });
         let id = window.window_id();
         default_browser::follow_while(
@@ -1207,6 +1213,10 @@ fn open_ready(facts: Facts, cx: &mut App) {
         );
     });
 }
+
+#[cfg(test)]
+static ON_WINDOW_CLOSED_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {
@@ -2846,6 +2856,74 @@ mod tests {
                     .into_iter()
                     .all(|window| window.downcast::<Preparing>().is_none()),
                 "stale Preparing window must be closed, not orphaned"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn replaying_onboarding_does_not_leak_window_closed_listeners(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::assets::load_fonts(cx));
+        let mut counts = Vec::new();
+        for replays in [2usize, 4, 8] {
+            for _ in 0..replays {
+                let mut f = facts();
+                f.finicky = None;
+                cx.update(|cx| open_ready(f, cx));
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    for w in cx.windows() {
+                        if let Some(fr) = w.downcast::<FirstRun>() {
+                            let _ = fr.update(cx, |_, window, _| window.remove_window());
+                        }
+                    }
+                });
+                cx.run_until_parked();
+            }
+            // Open and close one unrelated window and count how many
+            // onboarding `on_window_closed` listeners still fire.
+            ON_WINDOW_CLOSED_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+            let (_, dummy) = cx.add_window_view(|_, cx| Preparing::new(cx));
+            dummy.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            counts.push(ON_WINDOW_CLOSED_CALLS.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        assert_eq!(
+            counts,
+            vec![0, 0, 0],
+            "closed onboarding windows must not accumulate app-wide on_window_closed listeners: {counts:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_first_run_before_when_opened_does_not_leak_open_global(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            let mut f = facts();
+            f.finicky = None;
+            open_ready(f, cx);
+        });
+        // Single-step until `open_window_sync` creates `FirstRun`, BEFORE
+        // `open_ready`'s `when_opened` runs.
+        while cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .all(|w| w.downcast::<FirstRun>().is_none())
+        }) {
+            assert!(cx.executor().tick(), "expected open_window task to run");
+        }
+        cx.update(|cx| {
+            let fr = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<FirstRun>())
+                .expect("FirstRun window created");
+            let _ = fr.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                !cx.has_global::<Open>(),
+                "closing FirstRun before when_opened must not leave a dead Open global"
             );
         });
     }

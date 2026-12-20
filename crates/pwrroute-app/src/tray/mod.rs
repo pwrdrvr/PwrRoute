@@ -590,11 +590,15 @@ fn click(position: (f64, f64), size: (f64, f64), pointer: Option<(f64, f64)>, cx
         tray.dropdown_closed_at = Some(Instant::now());
         return;
     }
-    if let Some(window) = tray.dropdown.take() {
-        tray.dropdown_closed_at = Some(Instant::now());
-        let _ = window.update(cx, |_, window, _| window.remove_window());
+    if let Some(window) = tray.dropdown.take()
+        && window
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        cx.global_mut::<Tray>().dropdown_closed_at = Some(Instant::now());
         return;
     }
+    let tray = cx.global::<Tray>();
     if tray
         .dropdown_closed_at
         .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
@@ -649,7 +653,7 @@ fn open_dropdown(
 ) {
     let token = Rc::new(());
     cx.global_mut::<Tray>().dropdown_opening = Some(token.clone());
-    let pending = dropdown::open(model, origin, display, max_height, cx);
+    let pending = dropdown::open(model, origin, display, max_height, token.clone(), cx);
     crate::aux_window::when_opened(cx, pending, move |opened, cx| match opened {
         Ok(window) => {
             let current = cx
@@ -660,9 +664,16 @@ fn open_dropdown(
                 let _ = window.update(cx, |_, window, _| window.remove_window());
                 return;
             }
-            let tray = cx.global_mut::<Tray>();
-            tray.dropdown_opening = None;
-            tray.dropdown = Some(window);
+            cx.global_mut::<Tray>().dropdown_opening = None;
+            let ready = window.update(cx, |this, window, cx| {
+                window.focus(&this.focus, cx);
+                // GPUI opens the panel with a title bar's style mask: check the
+                // content it ended up with against the card.
+                this.fit(window, cx);
+            });
+            if ready.is_ok() && cx.has_global::<Tray>() {
+                cx.global_mut::<Tray>().dropdown = Some(window);
+            }
         }
         Err(error) => {
             if cx
@@ -684,13 +695,25 @@ fn click(_position: (f64, f64), _size: (f64, f64), _pointer: Option<(f64, f64)>,
     run(TrayCommand::OpenMain, cx);
 }
 
-/// The dropdown closed itself.
-fn dropdown_closed(cx: &mut App) {
+/// The dropdown closed itself. Ignores stale/superseded dropdown windows so
+/// they cannot clear a newer dropdown's state.
+fn dropdown_closed(window_id: gpui_kit::WindowId, session: Option<&Rc<()>>, cx: &mut App) {
     if cx.has_global::<Tray>() {
         let tray = cx.global_mut::<Tray>();
-        tray.dropdown = None;
-        tray.dropdown_opening = None;
-        tray.dropdown_closed_at = Some(Instant::now());
+        if tray
+            .dropdown
+            .is_some_and(|open| open.window_id() == window_id)
+        {
+            tray.dropdown = None;
+            tray.dropdown_closed_at = Some(Instant::now());
+        } else if session.is_some_and(|token| {
+            tray.dropdown_opening
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(active, token))
+        }) {
+            tray.dropdown_opening = None;
+            tray.dropdown_closed_at = Some(Instant::now());
+        }
     }
 }
 

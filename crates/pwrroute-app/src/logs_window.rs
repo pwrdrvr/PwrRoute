@@ -99,7 +99,7 @@ const FRAME: Frame = Frame {
 const SEARCH_HINT: &str = "Enter next \u{00b7} Shift-Enter previous \u{00b7} Esc clear";
 
 #[derive(Default)]
-struct OpeningLogs(bool);
+struct OpeningLogs(Option<std::rc::Rc<()>>);
 
 impl gpui_kit::Global for OpeningLogs {}
 
@@ -112,25 +112,53 @@ pub fn open(cx: &mut App) {
     if aux_window::activate(existing, cx) {
         return;
     }
-    if cx.try_global::<OpeningLogs>().is_some_and(|open| open.0) {
+    if cx
+        .try_global::<OpeningLogs>()
+        .is_some_and(|open| open.0.is_some())
+    {
         return;
     }
-    cx.set_global(OpeningLogs(true));
+    let token = std::rc::Rc::new(());
+    cx.set_global(OpeningLogs(Some(token.clone())));
     let path = crate::diag_log::path().map(std::path::Path::to_path_buf);
-    let pending = open_window(path, cx);
+    let release_token = token.clone();
+    let pending = open_window_with_release(path, Some(release_token), cx);
     cx.spawn(async move |cx| {
         let _ = pending.await;
-        cx.update(|cx| cx.set_global(OpeningLogs(false)));
+        cx.update(|cx| {
+            if cx
+                .try_global::<OpeningLogs>()
+                .and_then(|open| open.0.as_ref())
+                .is_some_and(|active| std::rc::Rc::ptr_eq(active, &token))
+            {
+                cx.set_global(OpeningLogs(None));
+            }
+        });
     })
     .detach();
 }
 
-/// A new Logs window over `path` (`None`: there is no log file).
-pub fn open_window(
+/// A new Logs window over `path` (`None`: there is no log file), clearing
+/// `OpeningLogs` as soon as `open_window_sync` constructs the view.
+fn open_window_with_release(
     path: Option<std::path::PathBuf>,
+    created_token: Option<std::rc::Rc<()>>,
     cx: &mut App,
 ) -> gpui_kit::Task<Option<WindowHandle<LogsWindow>>> {
-    let pending = aux_window::open(&FRAME, cx, |_, cx| LogsWindow::new(path, cx));
+    let pending = aux_window::open(&FRAME, cx, move |_, cx| {
+        // Once `open_window_sync` constructs the view, `cx.windows()` holds it
+        // for deduplication, so clear `OpeningLogs` now to never block a close
+        // + immediate reopen.
+        if let Some(created_token) = created_token
+            && cx
+                .try_global::<OpeningLogs>()
+                .and_then(|open| open.0.as_ref())
+                .is_some_and(|active| std::rc::Rc::ptr_eq(active, &created_token))
+        {
+            cx.set_global(OpeningLogs(None));
+        }
+        LogsWindow::new(path, cx)
+    });
     cx.spawn(async move |cx| {
         let handle = pending.await?;
         cx.update(|cx| {
@@ -2404,5 +2432,41 @@ mod tests {
         click(cx, FILTER_ID);
         assert!(cx.debug_bounds(CONTEXT_ID).is_some());
         assert!(cx.debug_bounds("logs-context-3").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn closing_logs_while_opening_allows_immediate_reopen(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::assets::load_fonts(cx);
+            super::open(cx);
+        });
+        while cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .all(|w| w.downcast::<LogsWindow>().is_none())
+        }) {
+            assert!(cx.executor().tick(), "expected open_window task to run");
+        }
+        cx.update(|cx| {
+            let win = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<LogsWindow>())
+                .expect("logs window created");
+            let _ = win.update(cx, |_, window, _| window.remove_window());
+            super::open(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let count = cx
+                .windows()
+                .into_iter()
+                .filter_map(|w| w.downcast::<LogsWindow>())
+                .count();
+            assert_eq!(
+                count, 1,
+                "immediate reopen after close-while-opening must succeed"
+            );
+        });
     }
 }

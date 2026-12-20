@@ -1722,3 +1722,141 @@ fn opening_settings_coalesces_pending_pane_without_dropping_initial_load(cx: &mu
         "switching back to the superseded initial pane must still emit LoadPane"
     );
 }
+
+#[gpui_kit::test]
+fn settings_open_state_model_handles_close_while_opening_and_coalescing(cx: &mut TestAppContext) {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Open(Option<Pane>),
+        CloseNow,
+        Tick,
+        Drain,
+    }
+
+    let pane = prop_oneof![
+        Just(None),
+        Just(Some(Pane::About)),
+        Just(Some(Pane::Browsers)),
+        Just(Some(Pane::ShortLinks)),
+        Just(Some(Pane::Sync)),
+    ];
+    let op = prop_oneof![
+        pane.prop_map(Op::Open),
+        Just(Op::CloseNow),
+        Just(Op::Tick),
+        Just(Op::Drain),
+    ];
+    let strategy = proptest::collection::vec(op, 1..12);
+
+    let requests = Requests::default();
+    let recorded = requests.clone();
+    cx.update(|cx| {
+        crate::assets::load_fonts(cx);
+        super::install(cx);
+        cx.set_global(SettingsHost {
+            model: Rc::new(|_, _| {
+                let mut model = fixtures::model();
+                model.pending.insert(Pane::Browsers);
+                model.pending.insert(Pane::ShortLinks);
+                model.pending.insert(Pane::Sync);
+                model
+            }),
+            on_request: Rc::new(move |request, _, _| recorded.borrow_mut().push(request.clone())),
+        });
+    });
+
+    // Direct regression: closing Settings after `open_window_sync` and before
+    // `when_opened` runs must reset `OpenWindow` to `Closed` (not store a dead
+    // handle in `WindowState::Open`).
+    cx.update(|cx| {
+        super::open(cx, Some(Pane::ShortLinks));
+    });
+    while cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .all(|w| w.downcast::<SettingsWindow>().is_none())
+    }) {
+        assert!(cx.executor().tick(), "expected Settings open_window task");
+    }
+    cx.update(|cx| {
+        for w in cx.windows() {
+            if let Some(s) = w.downcast::<SettingsWindow>() {
+                let _ = s.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            matches!(
+                cx.try_global::<super::OpenWindow>().map(|open| &open.0),
+                None | Some(super::WindowState::Closed)
+            ),
+            "closing Settings before when_opened must reset WindowState to Closed"
+        );
+    });
+
+    let cx = std::cell::RefCell::new(cx);
+    let mut runner = TestRunner::new(Config::with_cases(20));
+    runner
+        .run(&strategy, |ops| {
+            let mut cx = cx.borrow_mut();
+            // Reset between cases.
+            cx.update(|cx| {
+                for w in cx.windows() {
+                    if let Some(s) = w.downcast::<SettingsWindow>() {
+                        let _ = s.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+            });
+            cx.run_until_parked();
+            requests.borrow_mut().clear();
+
+            for step in ops {
+                match step {
+                    Op::Open(pane) => cx.update(|cx| super::open(cx, pane)),
+                    Op::CloseNow => cx.update(|cx| {
+                        for w in cx.windows() {
+                            if let Some(s) = w.downcast::<SettingsWindow>() {
+                                let _ = s.update(cx, |_, window, _| window.remove_window());
+                            }
+                        }
+                    }),
+                    Op::Tick => {
+                        let _ = cx.executor().tick();
+                    }
+                    Op::Drain => cx.run_until_parked(),
+                }
+            }
+            cx.run_until_parked();
+
+            let windows = settings_windows(&mut cx);
+            prop_assert!(windows.len() <= 1, "at most one Settings window may exist");
+            if windows.is_empty() {
+                let is_open_state = cx.update(|cx| {
+                    matches!(
+                        cx.try_global::<super::OpenWindow>().map(|open| &open.0),
+                        Some(super::WindowState::Opening(_))
+                    )
+                });
+                prop_assert!(!is_open_state, "WindowState must not stay stuck in Opening");
+            } else {
+                // Every visible pending pane must have emitted LoadPane.
+                let pane = windows[0].read_with(&**cx, |view, _| view.pane).unwrap();
+                let is_pending = windows[0]
+                    .read_with(&**cx, |view, _| view.model.pending.contains(&pane))
+                    .unwrap();
+                if is_pending {
+                    prop_assert!(
+                        requests.borrow().contains(&SettingsRequest::LoadPane(pane)),
+                        "open pending pane {pane:?} must have emitted LoadPane"
+                    );
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}

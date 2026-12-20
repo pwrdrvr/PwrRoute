@@ -75,8 +75,15 @@ pub fn open<V: Render + 'static>(
     let pending = cx.open_window(options, |window, cx| cx.new(|cx| build(window, cx)));
     cx.spawn(async move |cx| match pending.await {
         Ok(handle) => {
-            cx.update(|cx| cx.activate(true));
-            Some(handle)
+            let alive = cx.update(|cx| {
+                if handle.update(cx, |_, _, _| {}).is_ok() {
+                    cx.activate(true);
+                    true
+                } else {
+                    false
+                }
+            });
+            alive.then_some(handle)
         }
         Err(error) => {
             log::warn!("could not open the {title} window: {error}");
