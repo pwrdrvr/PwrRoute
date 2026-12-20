@@ -1,0 +1,7 @@
+[bundle]
+# dx 0.7.10 assigns the first ICO ID 32512 and later ICOs their array index.
+# Use the same mark at index 1 for GPUI's window icon.
+icon = [
+    "../../packaging/windows/PwrRoute.ico",
+    "../../packaging/windows/PwrRoute.ico",
+]

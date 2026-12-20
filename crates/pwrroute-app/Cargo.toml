@@ -17,8 +17,8 @@ path = "src/main.rs"
 workspace = true
 
 [features]
-# Opt in for unsigned debug hot-patching with dx serve --hot-patch.
-# Cargo features are independent of profiles; release builds omit this feature.
+# See CONTRIBUTING.md for the debug launch command and router setup.
+# Release builds omit this opt-in feature.
 hot-reload = ["dep:gpui-fast"]
 
 [dependencies]
