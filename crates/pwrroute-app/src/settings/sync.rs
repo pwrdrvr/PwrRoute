@@ -556,8 +556,14 @@ fn conflict_block(
                 .w_full()
                 .flex()
                 .gap(px(8.0))
-                .child(side(mine_title, conflict.mine.clone()))
-                .child(side(conflict.theirs_name.clone(), conflict.theirs.clone())),
+                .child(crate::accessibility::keyed(
+                    side(mine_title, conflict.mine.clone()),
+                    "mine",
+                ))
+                .child(crate::accessibility::keyed(
+                    side(conflict.theirs_name.clone(), conflict.theirs.clone()),
+                    "theirs",
+                )),
         )
         .child(column_head(&format!(
             "What {}\u{2019}s has, against {}\u{2019}s",

@@ -119,6 +119,7 @@ pub(crate) struct DuplicateLabel {
 #[cfg(test)]
 pub(crate) struct RecordedLabels {
     pub total: usize,
+    pub paths: Vec<(gpui_kit::GlobalElementId, SharedString)>,
     pub duplicates: Vec<DuplicateLabel>,
 }
 
@@ -126,6 +127,7 @@ pub(crate) struct RecordedLabels {
 #[derive(Default)]
 struct LabelRecorder {
     total: usize,
+    paths: Vec<(gpui_kit::GlobalElementId, SharedString)>,
     seen: std::collections::HashMap<
         gpui_kit::GlobalElementId,
         &'static std::panic::Location<'static>,
@@ -162,6 +164,7 @@ pub(crate) fn record_label_ids<R>(f: impl FnOnce() -> R) -> (R, RecordedLabels) 
         result,
         RecordedLabels {
             total: recorded.total,
+            paths: recorded.paths,
             duplicates: recorded.duplicates,
         },
     )
@@ -220,6 +223,7 @@ impl gpui_kit::Element for TrackedLabel {
                     .expect("accessibility::label always supplies an ElementId")
                     .clone();
                 recorder.total += 1;
+                recorder.paths.push((path.clone(), self.content.clone()));
                 if let Some(&first_caller) = recorder.seen.get(&path) {
                     recorder.duplicates.push(DuplicateLabel {
                         path,

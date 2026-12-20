@@ -1684,7 +1684,10 @@ fn a_config_the_folder_lacks_is_named_with_where_to_fix_it(cx: &mut TestAppConte
     assert!(!visible(cx, super::sync::USE_CONFIG_ID));
 }
 
-fn assert_unique_a11y_labels(cx: &mut VisualTestContext, label: &str) {
+fn assert_unique_a11y_labels(
+    cx: &mut VisualTestContext,
+    label: &str,
+) -> crate::accessibility::RecordedLabels {
     let ((), recorded) = crate::accessibility::record_label_ids(|| {
         cx.update(|window, cx| {
             // Force a full render + prepaint pass so gpui-fast's retained
@@ -1710,6 +1713,7 @@ fn assert_unique_a11y_labels(cx: &mut VisualTestContext, label: &str) {
             .collect::<Vec<_>>()
             .join("\n")
     );
+    recorded
 }
 
 #[gpui_kit::test]
@@ -1783,14 +1787,21 @@ fn settings_panes_keep_unique_a11y_label_paths_under_duplicate_data(cx: &mut Tes
                                 summary: vec![
                                     Piece::Source("() => true".into()),
                                     Piece::Source("() => true".into()),
+                                    Piece::Code("() => true".into()),
                                 ],
                             },
                         ],
                     });
                     model.configuration = config;
-                    // Duplicate diff lines in a sync conflict.
+                    // Duplicate diff lines and matching machine name/summary in a sync conflict.
                     let mut sync = fixtures::sync_conflict();
                     if let Some(conflict) = sync.folders[0].conflict.as_mut() {
+                        let mut mine_title = super::sync_host::here().to_owned();
+                        if let Some(first) = mine_title.get_mut(0..1) {
+                            first.make_ascii_uppercase();
+                        }
+                        conflict.theirs_name = mine_title.into();
+                        conflict.theirs = conflict.mine.clone();
                         conflict.differences =
                             vec!["+ rule 1 example.com/* → Work".into(); dup_diffs];
                     }
@@ -1805,7 +1816,30 @@ fn settings_panes_keep_unique_a11y_label_paths_under_duplicate_data(cx: &mut Tes
                     Pane::LocalAgents,
                 ] {
                     click(view_cx, pane.nav_id());
-                    assert_unique_a11y_labels(view_cx, &format!("duplicate-data / {pane:?}"));
+                    let recorded =
+                        assert_unique_a11y_labels(view_cx, &format!("duplicate-data / {pane:?}"));
+                    if pane == Pane::Configuration {
+                        // Source and asides rows in a non-importable candidate
+                        // must not share the same `("piece", 0)` parent path.
+                        let parent_paths: Vec<&[gpui_kit::ElementId]> = recorded
+                            .paths
+                            .iter()
+                            .filter(|(_, text)| text.as_ref() == "() => true")
+                            .map(|(path, _)| &path[..path.len() - 1])
+                            .collect();
+                        assert_eq!(
+                            parent_paths.len(),
+                            3,
+                            "expected two Source labels and one Code aside label"
+                        );
+                        let unique: std::collections::HashSet<&[gpui_kit::ElementId]> =
+                            parent_paths.iter().copied().collect();
+                        assert_eq!(
+                            unique.len(),
+                            parent_paths.len(),
+                            "source and asides pieces must have distinct GlobalElementId parent paths: {parent_paths:?}"
+                        );
+                    }
                 }
 
                 // Close the Settings window before the next proptest case.

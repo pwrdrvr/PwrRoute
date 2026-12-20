@@ -413,9 +413,15 @@ fn summary(candidate: &ImportCandidate) -> Div {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(line(source).flex_none().w_full())
+            .child(crate::accessibility::keyed(
+                line(source).flex_none().w_full(),
+                "source",
+            ))
             .when(!asides.is_empty(), |column| {
-                column.child(line(asides).flex_none().w_full())
+                column.child(crate::accessibility::keyed(
+                    line(asides).flex_none().w_full(),
+                    "asides",
+                ))
             });
     }
     pieces_row(candidate)
