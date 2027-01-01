@@ -21,7 +21,7 @@ http = ["dep:ureq", "dep:rustls"]
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-rquickjs = { version = "0.14", features = ["loader"] }
+rquickjs = { version = "0.15", features = ["loader"] }
 oxc = { version = "0.154", features = ["transformer", "codegen", "semantic"] }
 url = "2"
 # The public suffix list, compiled in: a rule suggestion widens a host to its
