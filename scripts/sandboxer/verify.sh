@@ -52,26 +52,6 @@ apt_packages=(
   xvfb xauth mesa-vulkan-drivers x11-utils imagemagick xdg-utils
 )
 
-# Match CI's cargo-deny release. The cargo-about helper owns its Git pin.
-cargo_deny_version="0.20.2"
-
-install_tool() {
-  local tool="$1" version="$2"
-  [[ "$("$tool" -V 2>/dev/null)" == "$tool $version" ]] && return 0
-  local name="$tool-$version-x86_64-unknown-linux-musl"
-  local url="https://github.com/EmbarkStudios/$tool/releases/download/$version/$name.tar.gz"
-  local dir
-  dir="$(mktemp -d)" || return 1
-  curl -fsSL "$url" -o "$dir/$name.tar.gz" &&
-    curl -fsSL "$url.sha256" -o "$dir/$name.tar.gz.sha256" &&
-    (cd "$dir" && sha256sum -c --quiet <(echo "$(cut -d' ' -f1 "$name.tar.gz.sha256")  $name.tar.gz")) &&
-    tar -xzf "$dir/$name.tar.gz" -C "$dir" &&
-    install -m 755 "$dir/$name/$tool" "$HOME/.cargo/bin/$tool"
-  local code=$?
-  rm -rf "$dir"
-  return "$code"
-}
-
 setup() {
   if ! dpkg -s "${apt_packages[@]}" > /dev/null 2>&1; then
     sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || return 1
@@ -92,12 +72,13 @@ setup() {
   fi
   # Installs rust-toolchain.toml's channel and components.
   rustup toolchain install || return 1
-  install_tool cargo-deny "$cargo_deny_version" || return 1
+  node scripts/ci/cargo-deny.cjs install || return 1
   node scripts/ci/cargo-about.cjs install || return 1
   # A copy outside the checkout, so it survives checking out an older commit.
   mkdir -p "$HOME/pwrroute/bin"
   cp scripts/sandboxer/transfer.py "$HOME/pwrroute/bin/transfer.py" || return 1
-  node -v && cargo -V && cargo deny -V && node scripts/ci/cargo-about.cjs check && cargo fetch --locked
+  node -v && cargo -V && node scripts/ci/cargo-deny.cjs check &&
+    node scripts/ci/cargo-about.cjs check && cargo fetch --locked
 }
 
 run_step() {

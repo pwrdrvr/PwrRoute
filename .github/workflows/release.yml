@@ -82,15 +82,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust-${{ env.RUST_TOOLCHAIN }}
-          key: cargo-about-${{ hashFiles('scripts/ci/cargo-about.rev', 'scripts/ci/cargo-about.cjs') }}
-          cache-directories: .local/cargo-about
+          key: license-tools-${{ hashFiles('scripts/ci/cargo-*.rev', 'scripts/ci/cargo-*.cjs', '!scripts/ci/*.test.cjs') }}
+          cache-directories: |
+            .local/cargo-about
+            .local/cargo-deny
           # Restore main's cache; a tag's own cache no later run could read.
           save-if: false
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
-        with:
-          tool: cargo-deny@0.20.2
+        run: node scripts/ci/cargo-deny.cjs install
 
       - name: Install cargo-about
         run: node scripts/ci/cargo-about.cjs install
