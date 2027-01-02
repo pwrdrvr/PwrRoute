@@ -70,7 +70,7 @@ fn lint() -> Result<()> {
     let mut node = Command::new("node");
     node.args([
         "--test",
-        "scripts/ci/cargo-about.test.cjs",
+        "scripts/ci/cargo-tool.test.cjs",
         "scripts/ci/classify-changes.test.cjs",
         "scripts/ci/macos-workflows.test.cjs",
         "scripts/ci/windows-workflows.test.cjs",
@@ -122,10 +122,10 @@ fn lint() -> Result<()> {
         "-D",
         "warnings",
     ])?;
-    run(Command::new("cargo")
-        .args(["deny", "--log-level", "error", "check"])
+    run(Command::new("node")
+        .args(["scripts/ci/cargo-deny.cjs", "lint"])
         .current_dir(root()))
-    .context("cargo-deny is required: `cargo install --locked cargo-deny`")?;
+    .context("pinned cargo-deny check failed")?;
     licenses(true)
 }
 

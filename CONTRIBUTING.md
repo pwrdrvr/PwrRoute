@@ -25,19 +25,23 @@ Python 3.9 or newer for the mocked macOS packaging checks.
 ```bash
 git clone https://github.com/pwrdrvr/PwrRoute.git
 cd PwrRoute
-cargo install --locked cargo-deny@0.20.2
+node scripts/ci/cargo-deny.cjs install
 node scripts/ci/cargo-about.cjs install
 cargo run -p pwrroute-app
 ```
 
-The installer builds [the optimized cargo-about fork](https://github.com/huntharo/cargo-about)
-with Cargo's locked dependencies and the `cli` feature at the commit in
-[cargo-about.rev](scripts/ci/cargo-about.rev).
-Run it again after a pin change or when setting up another worktree.
-`node scripts/ci/cargo-about.cjs check` verifies the Git source, revision and
-installed binary. Both notice generators use the executable in
-`.local/cargo-about/bin` directly, so a global install can stay on your PATH.
-When updating the pin, compare both the workspace and Velopack notices.
+The installers build [cargo-deny](https://github.com/huntharo/cargo-deny) and
+[cargo-about](https://github.com/huntharo/cargo-about) with `--locked` at the
+commits in [cargo-deny.rev](scripts/ci/cargo-deny.rev) and
+[cargo-about.rev](scripts/ci/cargo-about.rev). The cargo-about build enables
+its `cli` feature. Both forks pin the optimized SPDX scanner. Other builds
+of the same versions can use a different scanner.
+Rerun the installers after a pin change or when setting up another worktree.
+Use `check` in place of `install` to verify Cargo's Git source, revision and
+the executable checksum. Lint and both notice generators run the verified
+binaries under `.local/` directly, so global installs can stay on your PATH.
+
+When updating the cargo-about pin, compare both the workspace and Velopack notices.
 Regenerate `licenses/velopack.txt` first with `scripts/release/velopack-notices.sh`,
 then run `cargo xtask licenses` to include it in the combined notices.
 

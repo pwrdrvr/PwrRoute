@@ -59,10 +59,11 @@ The required check names are pinned. Renaming the `Typecheck`, `Build` or
 `Typecheck` kept its name from the Electron scaffold; in Rust it is the lint
 chain.
 
-CI and release Typecheck include the cargo-about revision and installer in
-the Rust cache key. After every restore the installer checks Cargo's Git
-source and resolved commit plus the executable checksum before reusing
-`.local/cargo-about`. See [development setup](../../CONTRIBUTING.md#development-setup)
+CI and release Typecheck include both cargo-deny and cargo-about revisions
+and their installers in the Rust cache key. After every restore the installers
+check Cargo's Git source and resolved commit plus each executable's checksum
+before reusing `.local/cargo-deny` and `.local/cargo-about`.
+See [development setup](../../CONTRIBUTING.md#development-setup)
 for the same local install and verification commands.
 
 Each unit and Desktop E2E job runs the full selection with pinned nextest,

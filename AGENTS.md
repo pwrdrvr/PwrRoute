@@ -65,8 +65,8 @@ The lint chain needs Node.js 22 or newer for its dependency-free CI classifier
 tests, Python 3.9+ for mocked macOS packaging/signing checks, plus two cargo tools:
 
 ```bash
-# Use the same tools as CI. The cargo-about helper checks the exact Git revision.
-cargo install --locked cargo-deny@0.20.2
+# Use the same checkout-local tools and exact Git revisions as CI.
+node scripts/ci/cargo-deny.cjs install
 node scripts/ci/cargo-about.cjs install
 ```
 
@@ -87,7 +87,7 @@ bash scripts/dev/portfolio-screenshots.sh DIR        # macOS: print-size portfol
 ```
 
 `cargo xtask lint` chains rustfmt → CI classifier and packaging tests → clippy
-`-D warnings` → `cargo deny check`
+`-D warnings` → the pinned `cargo-deny --log-level error check`
 → the THIRD_PARTY_LICENSES check, cheapest first. CI's Typecheck job runs
 exactly this one command, so **add new repo-wide checks to the chain in
 `xtask/src/main.rs`**, not as another CI step.
